@@ -13,6 +13,12 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    # deadband pins signal-hook to 0.3 so that it shares crossterm's copy, as
+    # crates/deadband/Cargo.toml says. Remove this entry when crossterm moves
+    # to signal-hook 0.4.
+    ignore:
+      - dependency-name: signal-hook
+        versions: [">= 0.4"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
