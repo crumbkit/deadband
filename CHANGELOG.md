@@ -25,6 +25,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A reclaim that cannot make the state directory, or cannot open or lock
+  `reclaim.lock` for a reason other than another daemon holding it, such as a
+  lock file that another user owns, still runs, and the daemon log now says so
+  in one line that names the path and the error. Before, the reclaim ran
+  without the lock and the log said nothing.
 - `deadband status` and every program that reads a daemon's list of jobs
   now read a list from an older daemon that holds a job whose label has a
   control character, such as a line feed. Each control character in such a

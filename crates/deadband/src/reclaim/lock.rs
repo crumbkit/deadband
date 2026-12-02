@@ -1,12 +1,13 @@
 //! The lock that keeps reclaims to one at a time for a user, whichever
 //! daemons are up.
 
+use std::error::Error as _;
 use std::path::Path;
 use std::time::Instant;
 
 use crumbkit_durable::{LockError, PathLock};
 
-use crate::daemon::make_state_dir;
+use crate::daemon::{Log, make_state_dir, note};
 
 /// The name of the lock file in the state directory that one reclaim holds.
 const LOCK_FILE: &str = "reclaim.lock";
@@ -20,78 +21,69 @@ pub struct ReclaimLock {
     _lock: Option<PathLock>,
 }
 
+/// What one try to take the reclaim lock found.
+enum Taken {
+    /// The reclaim holds the lock.
+    Held(PathLock),
+    /// Another reclaim holds the lock, so this one does not run now.
+    Busy,
+    /// The reclaim runs without the lock. `reason` says why the lock could
+    /// not be taken, and is `None` when the daemon has no state directory.
+    Unlocked { reason: Option<String> },
+}
+
 impl ReclaimLock {
     /// Takes the lock in `directory`, which is the state directory, without
     /// waiting, and returns `None` when another reclaim holds it. It makes
     /// the directory with mode 0700 first, or sets that mode on one that
-    /// exists. With no directory, a directory that cannot be made, or a lock
-    /// file that cannot be made or locked, the lock holds nothing and the
-    /// reclaim runs without one.
-    pub fn take(directory: Option<&Path>) -> Option<Self> {
-        let free = Some(Self { _lock: None });
-        let Some(directory) = directory else {
-            return free;
+    /// exists. With no directory the reclaim runs without a lock. When the
+    /// directory cannot be made, or the lock file cannot be opened or
+    /// locked, the reclaim also runs without a lock, and `log` gets one line
+    /// that names the path and the error.
+    pub fn take(directory: Option<&Path>, log: &Log) -> Option<Self> {
+        match try_take(directory) {
+            Taken::Held(lock) => Some(Self { _lock: Some(lock) }),
+            Taken::Busy => None,
+            Taken::Unlocked { reason } => {
+                if let Some(reason) = reason {
+                    note(
+                        log,
+                        format_args!(
+                            "{reason}, so this reclaim runs without the reclaim lock and another daemon may reclaim at the same time"
+                        ),
+                    );
+                }
+                Some(Self { _lock: None })
+            }
+        }
+    }
+}
+
+/// Tries the lock in `directory` once, as [`ReclaimLock::take`] describes.
+fn try_take(directory: Option<&Path>) -> Taken {
+    let Some(directory) = directory else {
+        return Taken::Unlocked { reason: None };
+    };
+    if let Err(error) = make_state_dir(directory) {
+        return Taken::Unlocked {
+            reason: Some(format!(
+                "deadband could not make the state directory {}: {error}",
+                directory.display()
+            )),
         };
-        if make_state_dir(directory).is_err() {
-            return free;
-        }
-        // A deadline that has passed tries the lock once.
-        match PathLock::acquire(&directory.join(LOCK_FILE), Instant::now()) {
-            Ok(lock) => Some(Self { _lock: Some(lock) }),
-            Err(LockError::Busy { .. }) => None,
-            Err(_) => free,
-        }
+    }
+    // A deadline that has passed tries the lock once.
+    match PathLock::acquire(&directory.join(LOCK_FILE), Instant::now()) {
+        Ok(lock) => Taken::Held(lock),
+        Err(LockError::Busy { .. }) => Taken::Busy,
+        Err(error) => Taken::Unlocked {
+            reason: Some(match error.source() {
+                Some(source) => format!("deadband {error}: {source}"),
+                None => format!("deadband {error}"),
+            }),
+        },
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ReclaimLock;
-
-    #[test]
-    fn a_second_reclaim_finds_the_lock_held_until_the_first_ends() {
-        let directory = std::env::temp_dir().join(format!("db-rl-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("the directory is made");
-        let first = ReclaimLock::take(Some(&directory)).expect("the first reclaim takes the lock");
-        assert!(ReclaimLock::take(Some(&directory)).is_none());
-        drop(first);
-        assert!(ReclaimLock::take(Some(&directory)).is_some());
-        let _ = std::fs::remove_dir_all(&directory);
-    }
-
-    #[test]
-    fn a_reclaim_with_no_state_directory_runs_without_a_lock() {
-        assert!(ReclaimLock::take(None).is_some());
-    }
-
-    /// Returns the permission bits of `path`.
-    fn mode(path: &std::path::Path) -> u32 {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path)
-            .expect("the path reads")
-            .permissions()
-            .mode()
-            & 0o777
-    }
-
-    #[test]
-    fn a_reclaim_that_makes_the_state_directory_makes_it_private() {
-        let home = crate::testing::TestHome::new();
-        let directory = home.join("state/deadband");
-        let lock = ReclaimLock::take(Some(&directory)).expect("the reclaim takes the lock");
-        assert!(lock._lock.is_some(), "the lock file is made and held");
-        assert_eq!(mode(&directory), 0o700);
-    }
-
-    #[test]
-    fn a_reclaim_makes_an_open_state_directory_private() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let home = crate::testing::TestHome::new();
-        let directory = home.join("deadband");
-        std::fs::create_dir(&directory).expect("the directory is made");
-        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755))
-            .expect("the mode changes");
-        let _lock = ReclaimLock::take(Some(&directory)).expect("the reclaim takes the lock");
-        assert_eq!(mode(&directory), 0o700);
-    }
-}
+mod tests;

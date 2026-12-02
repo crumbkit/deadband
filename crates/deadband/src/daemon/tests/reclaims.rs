@@ -300,8 +300,9 @@ fn a_reclaimer_past_its_ceiling_stops_blocking_reclaims_and_is_left_running() {
         ReclaimRunState::Ended { failed: Some(why), .. } if why.as_str() == "ran past its ceiling of 200ms"
     ));
     assert!(left.alive(0), "deadband never ends a reclaimer");
+    let log: crate::daemon::Log = std::sync::Arc::new(std::sync::Mutex::new(std::io::sink()));
     let begun = Instant::now();
-    while ReclaimLock::take(Some(&state)).is_none() {
+    while ReclaimLock::take(Some(&state), &log).is_none() {
         assert!(
             begun.elapsed() < Duration::from_secs(10),
             "the lock stays held"
