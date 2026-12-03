@@ -65,6 +65,10 @@ fn a_reclaim_whose_lock_file_cannot_be_opened_runs_unlocked_and_logs_why_once() 
         logged.contains("runs without the reclaim lock"),
         "the line says the reclaim runs unlocked: {logged}"
     );
+    assert!(
+        logged.contains("os error"),
+        "the line holds the operating system's error: {logged}"
+    );
 }
 
 #[test]
@@ -94,6 +98,10 @@ fn a_reclaim_whose_state_directory_cannot_be_made_runs_unlocked_and_logs_why_onc
     assert!(
         logged.contains("runs without the reclaim lock"),
         "the line says the reclaim runs unlocked: {logged}"
+    );
+    assert!(
+        logged.contains("os error"),
+        "the line holds the operating system's error: {logged}"
     );
 }
 

@@ -130,17 +130,18 @@ and the reclaim thread holds `reclaim.lock` in the state directory while it
 runs, so at most one runs at a time for the user whichever daemons are up. A
 daemon that finds the lock held logs one line, starts no reclaim, and waits
 `reclaim_after` before it tries again. A daemon that cannot make the state
-directory, or cannot open or lock `reclaim.lock` for another reason, logs one
-line naming the path and the error and runs the reclaim without the lock. A daemon started with
-`DEADBAND_SOCKET` set reads no `config.toml`, so it runs no reclaimer and no
-`on_stuck` command. When the daemon reads its config, it logs one line for
-each reclaimer, and for `on_stuck`, whose program does not exist, cannot be
-read, is not an executable file, or is not an absolute path, and keeps the
-reclaimer, so a program installed later works at the next reclaim. A reclaim
-whose program cannot start records that failure with the program's name for
-`deadband status`, and waits at least `reclaim_after` before it tries again. Memory and
-disk each wait `reclaim_after` after their last reclaim, and each reclaim
-in a row that frees nothing doubles that wait, up to 30 minutes.
+directory, or cannot open or lock `reclaim.lock` for another reason, logs
+one line naming the path and the error and runs the reclaim without the
+lock. A daemon started with `DEADBAND_SOCKET` set reads no `config.toml`, so
+it runs no reclaimer and no `on_stuck` command. When the daemon reads its
+config, it logs one line for each reclaimer, and for `on_stuck`, whose
+program does not exist, cannot be read, is not an executable file, or is not
+an absolute path, and keeps the reclaimer, so a program installed later
+works at the next reclaim. A reclaim whose program cannot start records that
+failure with the program's name for `deadband status`, and waits at least
+`reclaim_after` before it tries again. Memory and disk each wait
+`reclaim_after` after their last reclaim, and each reclaim in a row that
+frees nothing doubles that wait, up to 30 minutes.
 
 A reclaim runs on a thread of its own, so admission never waits for it.
 For each reclaimer in turn, the daemon runs the command with
