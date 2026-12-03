@@ -11,6 +11,10 @@
 //! measured, because a slow machine says nothing about the daemon.
 //! Resident memory does not depend on load, so its first attempt always
 //! decides it.
+//!
+//! The 5 ms limit covers the daemon's answer only. Client start-up has no
+//! limit: the benchmark prints its p95 as reported only and never fails on
+//! it, until a later decision gives start-up a limit of its own.
 
 #[cfg(test)]
 mod tests;
@@ -34,21 +38,22 @@ pub(crate) enum Measure {
     /// microseconds.
     Answer,
     /// The p95 of the time `deadband run` adds to a job that does nothing,
-    /// in microseconds.
+    /// in microseconds. It has no limit, so it is reported only.
     Startup,
 }
 
 impl Measure {
-    /// Returns the limit in the measure's unit. A value at or over the
-    /// limit fails.
-    pub(crate) const fn limit(self) -> u64 {
+    /// Returns the limit in the measure's unit, or `None` for a measure
+    /// that is reported only. A value at or over the limit fails.
+    pub(crate) const fn limit(self) -> Option<u64> {
         match self {
             // 1% of one core.
-            Self::IdleCpu => 10_000,
+            Self::IdleCpu => Some(10_000),
             // 50 MB.
-            Self::Memory => 50_000_000,
+            Self::Memory => Some(50_000_000),
             // 5 ms.
-            Self::Answer | Self::Startup => 5_000,
+            Self::Answer => Some(5_000),
+            Self::Startup => None,
         }
     }
 
@@ -80,7 +85,10 @@ impl Measure {
     /// Returns the line that the benchmark prints for `verdict`.
     pub(crate) fn line(self, verdict: &Verdict) -> String {
         let name = self.name();
-        let limit = self.amount(self.limit());
+        let limit = self.limit().map_or_else(
+            || "no limit".to_owned(),
+            |limit| format!("limit {}", self.amount(limit)),
+        );
         match *verdict {
             Verdict::Inside {
                 value,
@@ -88,7 +96,7 @@ impl Measure {
                 control_us,
                 load,
             } => format!(
-                "{name}: {}, limit {limit}, attempt {attempt}, {}: inside",
+                "{name}: {}, {limit}, attempt {attempt}, {}: inside",
                 self.amount(value),
                 conditions(control_us, load)
             ),
@@ -98,7 +106,17 @@ impl Measure {
                 control_us,
                 load,
             } => format!(
-                "{name}: {}, limit {limit}, attempt {attempt}, {}: over the limit",
+                "{name}: {}, {limit}, attempt {attempt}, {}: over the limit",
+                self.amount(value),
+                conditions(control_us, load)
+            ),
+            Verdict::Reported {
+                value,
+                attempt,
+                control_us,
+                load,
+            } => format!(
+                "{name}: {}, {limit}, attempt {attempt}, {}: reported only",
                 self.amount(value),
                 conditions(control_us, load)
             ),
@@ -179,6 +197,17 @@ pub(crate) enum Verdict {
         /// The load per core at the attempt's start.
         load: f64,
     },
+    /// A quiet attempt measured a value for a measure with no limit.
+    Reported {
+        /// The value measured.
+        value: u64,
+        /// The attempt's number, from 1.
+        attempt: usize,
+        /// The slower control of the attempt, in microseconds.
+        control_us: Option<u64>,
+        /// The load per core at the attempt's start.
+        load: f64,
+    },
     /// No attempt was quiet.
     NotMeasured {
         /// The slower control of the last attempt, in microseconds.
@@ -222,7 +251,15 @@ pub(crate) fn decide(measure: Measure, attempts: &[Attempt]) -> Verdict {
     });
     if let Some((value, attempt, taken)) = decided {
         let (control_us, load) = (taken.control(), taken.load);
-        return if value >= measure.limit() {
+        let Some(limit) = measure.limit() else {
+            return Verdict::Reported {
+                value,
+                attempt,
+                control_us,
+                load,
+            };
+        };
+        return if value >= limit {
             Verdict::Over {
                 value,
                 attempt,

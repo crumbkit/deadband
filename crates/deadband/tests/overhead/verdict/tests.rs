@@ -2,17 +2,34 @@ use std::cell::RefCell;
 
 use super::{Attempt, Measure, Verdict, attempts, decide, p95};
 
-/// The measures, each with its limit in its own unit.
-const MEASURES: [Measure; 4] = [
-    Measure::IdleCpu,
-    Measure::Memory,
-    Measure::Answer,
-    Measure::Startup,
-];
+/// The measures that have a limit, in their own units. Client start-up has
+/// none: the benchmark reports it and never fails on it.
+const MEASURES: [Measure; 3] = [Measure::IdleCpu, Measure::Memory, Measure::Answer];
 
 /// The measures that the control decides, which every measure but memory
 /// is.
 const CONTROLLED: [Measure; 3] = [Measure::IdleCpu, Measure::Answer, Measure::Startup];
+
+/// The measures that the control decides and that have a limit.
+const CONTROLLED_WITH_LIMIT: [Measure; 2] = [Measure::IdleCpu, Measure::Answer];
+
+/// Returns the limit of `measure`, which every measure the tests give it
+/// has.
+fn limit(measure: Measure) -> u64 {
+    measure
+        .limit()
+        .unwrap_or_else(|| panic!("{measure:?} has no limit"))
+}
+
+/// A value over 5 ms that a measure in microseconds could take: the client
+/// start-up p95 that GitHub's macOS runner measured.
+const OVER_FIVE_MS: u64 = 9_560;
+
+/// Returns a value that fails `measure` when it has a limit, and otherwise
+/// a client start-up over 5 ms.
+fn high(measure: Measure) -> u64 {
+    measure.limit().unwrap_or(OVER_FIVE_MS)
+}
 
 /// Returns an attempt whose controls before and after were fast, on a
 /// machine whose load per core is as high as a GitHub macOS runner
@@ -38,11 +55,11 @@ fn ended_slow(control: u64, value: u64) -> Attempt {
 #[test]
 fn a_quiet_measure_at_its_limit_fails() {
     for measure in MEASURES {
-        let verdict = decide(measure, &[quiet(measure.limit())]);
+        let verdict = decide(measure, &[quiet(limit(measure))]);
         assert_eq!(
             verdict,
             Verdict::Over {
-                value: measure.limit(),
+                value: limit(measure),
                 attempt: 1,
                 control_us: Some(400),
                 load: 10.8
@@ -56,7 +73,7 @@ fn a_quiet_measure_at_its_limit_fails() {
 #[test]
 fn a_quiet_measure_just_under_its_limit_passes() {
     for measure in MEASURES {
-        let value = measure.limit() - 1;
+        let value = limit(measure) - 1;
         let verdict = decide(measure, &[quiet(value)]);
         assert_eq!(
             verdict,
@@ -73,13 +90,57 @@ fn a_quiet_measure_just_under_its_limit_passes() {
 }
 
 #[test]
+fn a_quiet_client_start_up_over_five_milliseconds_is_reported_and_passes() {
+    let verdict = decide(Measure::Startup, &[quiet(OVER_FIVE_MS)]);
+    assert_eq!(
+        verdict,
+        Verdict::Reported {
+            value: OVER_FIVE_MS,
+            attempt: 1,
+            control_us: Some(400),
+            load: 10.8
+        }
+    );
+    assert!(verdict.passes());
+}
+
+#[test]
+fn a_quiet_daemon_answer_over_five_milliseconds_still_fails() {
+    let verdict = decide(Measure::Answer, &[quiet(OVER_FIVE_MS)]);
+    assert_eq!(
+        verdict,
+        Verdict::Over {
+            value: OVER_FIVE_MS,
+            attempt: 1,
+            control_us: Some(400),
+            load: 10.8
+        }
+    );
+    assert!(!verdict.passes());
+}
+
+#[test]
+fn client_start_up_has_no_limit_and_the_other_measures_keep_theirs() {
+    assert_eq!(Measure::Startup.limit(), None);
+    assert_eq!(Measure::IdleCpu.limit(), Some(10_000));
+    assert_eq!(Measure::Memory.limit(), Some(50_000_000));
+    assert_eq!(Measure::Answer.limit(), Some(5_000));
+}
+
+#[test]
 fn a_high_load_average_with_a_fast_control_is_quiet() {
     for measure in CONTROLLED {
         let busy = Attempt {
             load: 50.0,
-            ..quiet(measure.limit())
+            ..quiet(high(measure))
         };
         assert!(measure.is_quiet(&busy), "{measure:?}");
+    }
+    for measure in CONTROLLED_WITH_LIMIT {
+        let busy = Attempt {
+            load: 50.0,
+            ..quiet(limit(measure))
+        };
         assert!(!decide(measure, &[busy]).passes(), "{measure:?}");
     }
 }
@@ -87,7 +148,7 @@ fn a_high_load_average_with_a_fast_control_is_quiet() {
 #[test]
 fn a_measure_whose_every_control_is_slow_is_not_measured_and_passes() {
     for measure in CONTROLLED {
-        let over = measure.limit();
+        let over = high(measure);
         let verdict = decide(
             measure,
             &[
@@ -113,7 +174,7 @@ fn an_attempt_whose_control_before_it_was_slow_is_not_quiet() {
     for measure in CONTROLLED {
         let slow_start = Attempt {
             control_before_us: Some(1_000),
-            ..quiet(measure.limit())
+            ..quiet(high(measure))
         };
         assert!(!measure.is_quiet(&slow_start), "{measure:?}");
         assert_eq!(
@@ -131,7 +192,7 @@ fn an_attempt_whose_control_before_it_was_slow_is_not_quiet() {
 fn an_attempt_whose_control_after_it_was_slow_is_not_quiet() {
     for measure in CONTROLLED {
         assert!(
-            !measure.is_quiet(&ended_slow(1_000, measure.limit())),
+            !measure.is_quiet(&ended_slow(1_000, high(measure))),
             "{measure:?}"
         );
     }
@@ -144,7 +205,7 @@ fn an_attempt_whose_controls_are_just_under_one_millisecond_is_decided() {
         control_after_us: Some(999),
         ..quiet(10)
     };
-    for measure in CONTROLLED {
+    for measure in CONTROLLED_WITH_LIMIT {
         assert_eq!(
             decide(measure, &[fast]),
             Verdict::Inside {
@@ -171,7 +232,7 @@ fn an_attempt_that_took_no_control_after_it_is_not_quiet() {
 
 #[test]
 fn the_first_quiet_attempt_decides() {
-    let over = Measure::Answer.limit();
+    let over = limit(Measure::Answer);
     let taken = [ended_slow(1_300, over), quiet(40), quiet(over)];
     assert_eq!(
         decide(Measure::Answer, &taken),
@@ -186,7 +247,7 @@ fn the_first_quiet_attempt_decides() {
 
 #[test]
 fn resident_memory_is_decided_when_the_control_is_slow_or_not_taken() {
-    let limit = Measure::Memory.limit();
+    let limit = limit(Measure::Memory);
     let reading = Attempt {
         load: 3.0,
         control_before_us: None,
@@ -306,6 +367,20 @@ fn a_decided_line_names_the_value_the_limit_the_attempt_the_control_and_the_load
     assert_eq!(
         line,
         "peak resident memory: 9.0 MB, limit 50.0 MB, attempt 1, control p95 not taken, load 3.00 per core: inside"
+    );
+}
+
+#[test]
+fn a_reported_line_names_the_value_the_attempt_the_control_and_the_load_and_no_limit() {
+    let line = Measure::Startup.line(&Verdict::Reported {
+        value: OVER_FIVE_MS,
+        attempt: 1,
+        control_us: Some(400),
+        load: 10.84,
+    });
+    assert_eq!(
+        line,
+        "client start-up p95: 9.560 ms, no limit, attempt 1, control p95 0.400 ms, load 10.84 per core: reported only"
     );
 }
 

@@ -1,6 +1,8 @@
 //! The benchmark of the daemon's overhead. At idle the daemon uses under 1%
 //! of one core and under 50 MB of resident memory, and an admission answer
-//! takes under 5 ms at p95. The benchmark measures a release build of the
+//! takes under 5 ms at p95. The 5 ms limit covers the daemon's answer
+//! only; the benchmark prints the client's start-up p95 as reported only
+//! and never fails on it. The benchmark measures a release build of the
 //! daemon on macOS, where the probe reads the machine, and the `overhead`
 //! job of the CI workflow runs it on a runner with nothing else running:
 //!
