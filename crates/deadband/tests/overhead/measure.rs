@@ -1,5 +1,5 @@
-//! Takes the attempts of each measure: the load before and after, the
-//! control, and the samples.
+//! Takes the attempts of each measure: the control before and after, the
+//! load, and the samples.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,7 +12,7 @@ use deadband::protocol::{Job, Label, Reply, Request, read_line, write_line};
 
 use super::daemon::Scratch;
 use super::ps;
-use super::verdict::{Attempt, QUIET_LOAD, p95};
+use super::verdict::{Attempt, p95};
 
 /// How long an answer or an echo has to arrive before the benchmark fails.
 const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -49,26 +49,13 @@ pub(crate) fn load_per_core() -> f64 {
     sample.load_1m / f64::from(cores)
 }
 
-/// Returns an attempt that measured nothing, because the load per core at
-/// its start was `load`.
-const fn skipped(load: f64) -> Attempt {
-    Attempt {
-        load_start: load,
-        load_end: load,
-        control_p95_us: None,
-        value: None,
-    }
-}
-
 /// Measures the daemon `pid`'s CPU share over `window`, in parts per
 /// million of one core, reading its resident memory once a second into
-/// `peak`.
-pub(crate) fn idle(pid: u32, window: Duration, peak: &mut u64) -> Attempt {
-    let load_start = load_per_core();
-    if load_start > QUIET_LOAD {
-        *peak = (*peak).max(ps::resident(pid));
-        return skipped(load_start);
-    }
+/// `peak`. It takes the `echo` control just before and just after the
+/// window.
+pub(crate) fn idle(echo: &Echo, pid: u32, window: Duration, peak: &mut u64) -> Attempt {
+    let load = load_per_core();
+    let control_before_us = echo.p95();
     let before = ps::cpu_time(pid);
     let started = Instant::now();
     while started.elapsed() < window {
@@ -77,37 +64,33 @@ pub(crate) fn idle(pid: u32, window: Duration, peak: &mut u64) -> Attempt {
     }
     let used = ps::cpu_time(pid).saturating_sub(before);
     let wall = micros(started.elapsed()).max(1);
-    let load_end = load_per_core();
     Attempt {
-        load_start,
-        load_end,
-        control_p95_us: None,
+        load,
+        control_before_us: Some(control_before_us),
+        control_after_us: Some(echo.p95()),
         value: Some(used.saturating_mul(1_000_000) / wall),
     }
 }
 
-/// Takes one timed attempt: the load, the control, `warm` untimed samples
-/// of `sample` and then `count` timed ones, whose p95 is the value.
+/// Takes one timed attempt: the `echo` control, `warm` untimed samples of
+/// `sample`, then `count` timed ones, whose p95 is the value, and the
+/// control again.
 pub(crate) fn timed(
     echo: &Echo,
     warm: usize,
     count: usize,
     mut sample: impl FnMut(usize) -> u64,
 ) -> Attempt {
-    let load_start = load_per_core();
-    if load_start > QUIET_LOAD {
-        return skipped(load_start);
-    }
-    let control_p95_us = echo.p95();
+    let load = load_per_core();
+    let control_before_us = echo.p95();
     for number in 0..warm {
         sample(number);
     }
     let mut samples: Vec<u64> = (0..count).map(&mut sample).collect();
-    let load_end = load_per_core();
     Attempt {
-        load_start,
-        load_end,
-        control_p95_us: Some(control_p95_us),
+        load,
+        control_before_us: Some(control_before_us),
+        control_after_us: Some(echo.p95()),
         value: p95(&mut samples),
     }
 }
