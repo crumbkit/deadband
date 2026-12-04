@@ -144,19 +144,17 @@ jobs:
 
   # trew's report of standards.toml, which compliance-site's
   # `github-artifact` source reads as the artifact `compliance`. The
-  # reusable workflow judges the language-version rule of
-  # rust-standards.toml, runs `trew validate` and `trew report`, and uploads
-  # the report. It runs in every run on main that is not a pull request or
-  # the merge queue: a push, a run started by hand on main and the daily
-  # schedule. compliance-site's fetch reads the newest finished run of
-  # ci.yml on main, so a scheduled run that uploaded nothing would make the
-  # column read no_report. Nothing waits for it.
+  # reusable workflow runs `trew validate` and `trew report`, which judges
+  # the language-version pin that standards/rust-standards.toml declares,
+  # and uploads the report. It runs in every run on main that is not a pull
+  # request or the merge queue: a push, a run started by hand on main and
+  # the daily schedule. compliance-site's fetch reads the newest finished
+  # run of ci.yml on main, so a scheduled run that uploaded nothing would
+  # make the column read no_report. Nothing waits for it.
   # `trew report` exits with 0 whatever state the rules are in, so the job
-  # fails only when standards.toml or an input is invalid.
+  # fails only when standards.toml or the index is invalid.
   compliance:
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
     permissions:
       contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/trew/.github/workflows/compliance.yml@d245ad04fccd9bcf33fd961dc1d750b909dcdb4f # v0.1.0
-    with:
-      language-version: rust-standards/BASE-58
+    uses: crumbkit/trew/.github/workflows/compliance.yml@0a812e558920213f93bbbf21a1cfdac56d73bdbe # v0.2.0
