@@ -1,0 +1,12 @@
+# deadband's standards, which trew reads to write the report that the
+# `compliance` job in .github/workflows/ci.yml uploads from every run of
+# ci.yml on main that is not a pull request.
+# https://github.com/crumbkit/trew/blob/v0.1.0/docs/standards-toml.md
+# describes this file.
+schema = "trew/standards/v1"
+repository = "crumbkit/deadband"
+set = "crumbkit/standards"
+
+# The Rust standards, for the deadband crate.
+[[adopt]]
+file = "rust-standards.toml"
