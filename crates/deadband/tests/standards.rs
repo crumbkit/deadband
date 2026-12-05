@@ -156,11 +156,9 @@ fn crumbkit_standards_toml_binds_each_rule_of_each_adopted_profile_once() {
     assert_eq!(unique, adopted_rules());
 }
 
-/// Returns each crumbkit crate with a profile that a package of the
-/// workspace names as a normal or build dependency: the crates whose
-/// profiles KIT-7 asks deadband to adopt. A dev-dependency such as
-/// crumbkit-test, and a crate with no profile, need none.
-fn profiled_dependencies() -> BTreeSet<String> {
+/// Returns the dependency entries of every package of the workspace, as
+/// `cargo metadata --no-deps` lists them.
+fn direct_dependencies() -> Vec<serde_json::Value> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test asks cargo for the workspace's packages"
@@ -187,11 +185,62 @@ fn profiled_dependencies() -> BTreeSet<String> {
     packages
         .iter()
         .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
+        .cloned()
+        .collect()
+}
+
+/// Returns each crumbkit crate with a profile that a package of the
+/// workspace names as a normal or build dependency: the crates whose
+/// profiles KIT-7 asks deadband to adopt. A dev-dependency such as
+/// crumbkit-test, and a crate with no profile, need none.
+fn profiled_dependencies() -> BTreeSet<String> {
+    direct_dependencies()
+        .iter()
         .filter(|dependency| dependency["kind"].is_null() || dependency["kind"] == "build")
         .filter_map(|dependency| dependency["name"].as_str())
         .filter(|name| PROFILES.iter().any(|(profile, _)| profile == name))
         .map(str::to_owned)
         .collect()
+}
+
+/// Returns the version that Cargo.lock locks for the package `name`.
+fn locked_version(name: &str) -> String {
+    let lock = table("Cargo.lock");
+    let versions: Vec<&str> = tables(&lock, "package")
+        .into_iter()
+        .filter(|package| string(package, "name") == name)
+        .map(|package| string(package, "version"))
+        .collect();
+    match versions.as_slice() {
+        [version] => (*version).to_owned(),
+        other => panic!("Cargo.lock locks {name} {} times: {other:?}", other.len()),
+    }
+}
+
+#[test]
+fn cargo_lock_holds_the_crumbkit_version_that_crumbkit_standards_toml_names_for_each_crate_deadband_names()
+ {
+    let map = table("crumbkit-standards.toml");
+    let standards = map
+        .get("standards")
+        .and_then(toml::Value::as_table)
+        .expect("the map names its standards");
+    let version = string(standards, "version");
+    let named: BTreeSet<String> = direct_dependencies()
+        .iter()
+        .filter_map(|dependency| dependency["name"].as_str())
+        .filter(|name| *name == "crumbkit" || name.starts_with("crumbkit-"))
+        .map(str::to_owned)
+        .collect();
+    assert!(named.contains("crumbkit"), "{named:?}");
+    for name in &named {
+        assert_eq!(
+            locked_version(name),
+            version,
+            "Cargo.lock locks {name} at another version than crumbkit-standards.toml's \
+             standards.version; a crumbkit update moves the map, its commit and the index too"
+        );
+    }
 }
 
 #[test]
