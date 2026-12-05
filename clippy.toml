@@ -1,5 +1,8 @@
 # The union of the clippy.toml fragments of the base, cli, child-process and
-# durable-state profiles of the Rust standards. Each effect belongs to one
+# durable-state profiles of the Rust standards and the crumbkit-durable
+# profile of crumbkit's standard. The DUR-1 and DUR-2 entries also serve
+# crumbkit's KIT-DUR-1 and KIT-DUR-2, and std::fs::hard_link is the one
+# KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
 # owning module, which suppresses the lint with #[expect] and a reason
 # (BASE-5). The environment, process, priority and entry-point effects have
 # owning modules now, and their reasons name them. The DUR-1 entries have no
@@ -63,6 +66,8 @@ disallowed-methods = [
     { path = "std::fs::rename", reason = "write through the atomic writer" },
     { path = "std::fs::File::create", reason = "write through the atomic writer" },
     { path = "std::fs::OpenOptions::new", reason = "write through the atomic writer" },
+    # KIT-DUR-1
+    { path = "std::fs::hard_link", reason = "write a file through crumbkit_durable::write_atomically" },
     # DUR-2
     { path = "std::fs::File::lock", reason = "lock through crumbkit_durable::PathLock, which owns the deadline" },
     { path = "std::fs::File::try_lock", reason = "lock through crumbkit_durable::PathLock, which owns the deadline" },

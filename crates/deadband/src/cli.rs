@@ -46,7 +46,7 @@ crumbkit_skills::skills_command!(
 
 /// Keep a busy machine usable while many heavy jobs compete for it.
 #[derive(Debug, Parser)]
-#[command(name = "deadband")]
+#[command(name = "deadband", version)]
 pub struct Cli {
     /// The command to run.
     #[command(subcommand)]

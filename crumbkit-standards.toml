@@ -1,0 +1,123 @@
+# deadband's adoption map of crumbkit's standard (docs/standards/adoption.md
+# of https://github.com/crumbkit/crumbkit). `standards` names the crumbkit
+# version that deadband's package names and that version's release tag
+# commit, which is also the commit of the committed index,
+# standards/crumbkit.toml. Taking a new crumbkit release moves Cargo.lock,
+# this table and the index together.
+
+schema = "crumbkit/adoption/v1"
+standards = { version = "0.6.5", commit = "345875840f1149c9655afd554b6c69e1a499e551" }
+
+# crates/deadband/Cargo.toml names crumbkit, crumbkit-durable and
+# crumbkit-skills, and crumbkit-test as a dev-dependency, which the crumbkit
+# profile covers. No package names crumbkit-process (KIT-7).
+profiles = ["crumbkit", "crumbkit-durable", "crumbkit-skills"]
+
+# One binding for each rule of the adopted profiles, so `trew report` lists
+# each rule with where deadband meets it. CI's `lane` job judges every rule
+# but KIT-1 and KIT-3 through scripts/compliance-results.sh, and a review in
+# standards.toml judges those two.
+
+[[binding]]
+rule = "KIT-1"
+owners = ["crates/deadband/src/cli/explore.rs", "crates/deadband/src/cli.rs"]
+checks = [
+  "check_mounts, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs",
+  "`deadband commands list --json --full --all --no-input`, `deadband schemas list --json --full --all --no-input` and `deadband schemas show --json --no-input -- <id>...` exit with 0, and `flightdeck open deadband` loads deadband",
+]
+note = "explore.rs mounts crumbkit's commands list, schemas list and schemas show with crumbkit's argument types and documents, and `deadband --version`, which flightdeck runs first, prints the version."
+
+[[binding]]
+rule = "KIT-2"
+owners = ["crates/deadband/src/cli.rs"]
+checks = ["check_help, check_document_ids and check_listings, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
+note = "deadband's run parses with crumbkit::parse and prints every result through crumbkit::finish, except `run`, `daemon` and `top`, which the exceptions below cover."
+
+[[binding]]
+rule = "KIT-3"
+owners = ["crates/deadband/src/cli/commands.rs", "crates/deadband/src/probe.rs", "crates/deadband/src/tui.rs", "crates/deadband/src/daemon/bind.rs", "crates/deadband/src/cli/service/failed.rs"]
+checks = ["check_recoveries, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs, and review of each new code's area"]
+note = "Each failure derives or implements crumbkit's Failure, and each code's area is a noun from deadband's domain: confirmation, daemon, job, machine, service, socket or top."
+
+[[binding]]
+rule = "KIT-4"
+owners = ["crates/deadband/tests/golden/schemas"]
+checks = ["check_schema_goldens, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
+note = "Each document's schema is pinned in a golden file under crates/deadband/tests/golden/schemas."
+
+[[binding]]
+rule = "KIT-5"
+owners = ["crates/deadband/src/cli/tool.rs"]
+checks = ["check_help and check_effects, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
+note = "deadband's Help gives every visible leaf an example, its effects and its document. check_examples is skipped, as the exception below says."
+
+[[binding]]
+rule = "KIT-6"
+owners = ["crates/deadband/tests/conventions.rs"]
+checks = ["crumbkit_test::conventions! runs every crumbkit-test check the suite does not skip, and check_opt_outs pins the opt-outs and skips in crates/deadband/tests/golden/opt-outs.txt"]
+note = "One Suite holds every check's inputs, and each opt-out is an Allow, an Unprovoked entry or a skip with a reason."
+
+[[binding]]
+rule = "KIT-7"
+owners = ["crumbkit-standards.toml", "crates/deadband/Cargo.toml"]
+checks = ["crates/deadband/tests/standards.rs compares `profiles` with the crumbkit crates with a profile that `cargo metadata --format-version 1 --no-deps` lists as normal or build dependencies, and requires a binding for each rule of the adopted profiles"]
+note = "profiles names crumbkit, crumbkit-durable and crumbkit-skills, the crumbkit crates with a profile that deadband's package names."
+
+[[binding]]
+rule = "KIT-DUR-1"
+owners = ["crates/deadband/src/cli/service.rs"]
+checks = ["the KIT-DUR-1 entries of clippy.toml"]
+note = "service.rs writes the launchd plist through crumbkit_durable::write_atomically. history/writer.rs rotates the job history with a rename that carries #[expect] with its reason."
+
+[[binding]]
+rule = "KIT-DUR-2"
+owners = ["crates/deadband/src/daemon/bind.rs", "crates/deadband/src/cli/service/lock.rs", "crates/deadband/src/reclaim/lock.rs", "crates/deadband/src/history/writer.rs"]
+checks = ["the KIT-DUR-2 entries of clippy.toml"]
+note = "The daemon's socket lock, the service lock, the reclaim lock and the job history's lock are taken through crumbkit_durable::PathLock."
+
+[[binding]]
+rule = "KIT-SKILL-1"
+owners = ["crates/deadband/skill/SKILL.md"]
+checks = ["`cargo crumbkit tool-skill check --bin deadband`, the `skill check` step of the `lane` job in .github/workflows/ci.yml"]
+note = "Every command line in deadband's embedded skill parses against deadband's command tree."
+
+# The gaps below are the ones rust-standards.toml records against its CLI-2
+# and CLI-6, which crumbkit's KIT-2, KIT-3, KIT-5 and KIT-6 restate.
+
+[[exception]]
+rule = "KIT-2"
+paths = ["crates/deadband/src/cli.rs", "crates/deadband/src/cli/commands.rs", "crates/deadband/src/job.rs", "crates/deadband/src/job/forward.rs"]
+owner = "the owner"
+reason = "`deadband run` and `deadband daemon` print no crumbkit Document; both declare `prints_no_result`. `run` starts its job with std's Command in place of `crumbkit_child::hand_over`, because crumbkit-child is a crate new to deadband's graph, which needs an eval first."
+correction = "a later deadband pull request evaluates crumbkit-child and hands the terminal to the job through it"
+
+[[exception]]
+rule = "KIT-2"
+paths = ["crates/deadband/src/cli.rs", "crates/deadband/src/cli/commands.rs", "crates/deadband/src/tui.rs"]
+owner = "the owner"
+reason = "`deadband top` draws a full-screen view on the terminal and prints no crumbkit Document; it declares `prints_no_result`. A pipe or `--json` is refused with `deadband::top::not_a_terminal`, whose recovery names `deadband status`."
+correction = "a change to crumbkit's standard that covers a full-screen terminal view, or a decision that records this one"
+
+[[exception]]
+rule = "KIT-3"
+paths = ["crates/deadband/tests/conventions.rs"]
+items = ["crumbkit-test:check_twins"]
+owner = "the owner"
+reason = "The convention suite skips crumbkit-test's `check_twins`, because the twin pairs of deadband's codes are not written yet; the skip and its reason are in tests/conventions.rs."
+correction = "a later deadband pull request writes the twins and turns the check on"
+
+[[exception]]
+rule = "KIT-5"
+paths = ["crates/deadband/tests/conventions.rs"]
+items = ["crumbkit-test:check_examples"]
+owner = "the owner"
+reason = "The convention suite skips crumbkit-test's `check_examples`: the `status` examples print live values, the `run` example would start a build and the `daemon` example does not exit."
+correction = "a later deadband pull request turns it on"
+
+[[exception]]
+rule = "KIT-6"
+paths = ["crates/deadband/tests/conventions.rs"]
+items = ["crumbkit-test:check_path_weights", "crumbkit-test:check_examples", "crumbkit-test:check_twins"]
+owner = "the owner"
+reason = "The convention suite skips three crumbkit-test checks, each with its reason in tests/conventions.rs and in the opt-outs golden file."
+correction = "the later deadband pull requests that turn each check on"
