@@ -183,13 +183,14 @@ jobs:
   # results file of the `results` job. `trew report` judges the
   # language-version pin that standards/rust-standards.toml declares and
   # the crumbkit rules that the results file names, and uploads the
-  # report. It runs after `results` in every run on main that is not a pull
-  # request or the merge queue: a push, a run started by hand on main and
-  # the daily schedule. When `results` fails, it does not run. compliance-site's fetch reads the newest finished
-  # run of ci.yml on main, so a scheduled run that uploaded nothing would
-  # make the column read no_report. Nothing waits for it.
-  # `trew report` exits with 0 whatever state the rules are in, so the job
-  # fails only when standards.toml or the index is invalid.
+  # report. It runs after `results` in every run on main that is not a
+  # pull request or the merge queue: a push, a run started by hand on
+  # main and the daily schedule. When `results` fails, it does not run.
+  # compliance-site's fetch reads the newest finished run of ci.yml on
+  # main, so a scheduled run that uploaded nothing would make the column
+  # read no_report. Nothing waits for it. `trew report` exits with 0
+  # whatever state the rules are in, so the job fails only when
+  # standards.toml or the index is invalid.
   compliance:
     needs: [results]
     if: ${{ !cancelled() && needs.results.result == 'success' }}
