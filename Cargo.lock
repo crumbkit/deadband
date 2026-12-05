@@ -158,9 +158,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a01ecadff28092b8e74e0a98482d44dec657ab7fecf0b8110b8802a497e0225e"
+checksum = "1c958b4d0862cf893c9dbadfb61c333b0b8a37b936b88549fa5bc7b9c0890452"
 dependencies = [
  "clap",
  "clap_complete",
@@ -176,9 +176,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-derive"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d4b3aaae0a7b7e499c3f34d78ad6c7a95040fb0aa2abc33ea8ee8eae147f004"
+checksum = "17aceecd67ef1c9db3152eeea29c9aeaac6b2602dc216d5c51068f2541147c6a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -187,18 +187,18 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-durable"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5db8612f0f8d22b55b6d73e532df31a16d82e37073ac7e7c362c2932f6a23e"
+checksum = "7a1ae379a485860f3410afd0b6c251893cb39d93f0d392b9469aa1839a316988"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "crumbkit-markdown"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a311133bd372053c067e3a21ea2d96e91293bc17de9e09d1d8f658d59134030d"
+checksum = "df474cc7d8f446301cfa0744ec41fc7b2983bfc14caaf399d5cefcee875648d5"
 dependencies = [
  "crumbkit",
  "serde",
@@ -207,9 +207,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-skills"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df6ea4a1074e3c1b25647607a7f39f1b257bbb25cea369d7cbacfac7f22dc366"
+checksum = "7755b4f4e2ddc19b28efda102b9bae376ecbe362b8b6216f67cf9813e5143870"
 dependencies = [
  "clap",
  "crumbkit",
@@ -220,9 +220,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-test"
-version = "0.6.1"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30534f502b182a8a46e988544fc857479b47574997abcf246d44fe3a035c4b65"
+checksum = "b705b35055bb76c77cdbb356093226b62a75c93c205237d9d8a654d34847ffa1"
 dependencies = [
  "clap",
  "crumbkit",
