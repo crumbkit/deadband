@@ -8,6 +8,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- deadband's compliance report holds the suite `gates`, whose cases are the
+  CI jobs that main requires, `lane` and `macos`, and names the
+  crumbkit/standards commit that its rules' groups come from. The `macos`
+  job now also runs on the daily schedule.
 - deadband adopts the rules of crumbkit's standard for the crumbkit crates
   it uses, in `crumbkit-standards.toml`, and its compliance report holds
   them. CI's `lane` job judges KIT-2, KIT-4, KIT-5, KIT-6, KIT-7, KIT-DUR-1,
