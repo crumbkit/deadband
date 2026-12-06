@@ -2,7 +2,8 @@
 
 deadband keeps a busy machine usable while many heavy jobs compete for it.
 It is a Cargo workspace with one library crate, `crates/deadband`. The rules
-are the Rust standards that [rust-standards.toml](rust-standards.toml)
+are the Rust standards that [rust-standards.toml](rust-standards.toml) adopts
+and crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
 adopts. A change is ready when the pull-request lane passes. The commands
 below are the lane, and the check suite `/suites/deadband-pr-lane` runs the
 same commands:

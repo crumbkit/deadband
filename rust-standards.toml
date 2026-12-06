@@ -12,16 +12,26 @@ standards = { version = "draft", commit = "107f4eb72a8c26ed377329f70debdbc9f9154
 # durable-state profile also stands ready for any later store.
 profiles = ["base", "cli", "child-process", "durable-state"]
 
+[[binding]]
+rule = "BASE-58"
+owners = ["rust-toolchain.toml"]
+checks = [
+  "`trew report`'s judgement of the pin that standards/rust-standards.toml declares, in the `compliance` job in .github/workflows/ci.yml, which runs on every run of ci.yml on main except pull requests",
+  "review of the `rustup toolchain install` steps in .github/workflows/ci.yml and .github/workflows/release.yml, and the `rustup target add` step of release.yml's build job",
+]
+note = "rust-toolchain.toml's `channel` names an exact Rust release. Every job in ci.yml and release.yml that builds or runs cargo runs `rustup toolchain install`, which installs the release it names, except release.yml's build job, whose `rustup target add` installs that release as it adds the target. Dependabot proposes each new release."
+
 [[decision]]
 id = "lanes"
 requirement = """
-- Lane: `lane` in .github/workflows/ci.yml, on each pull request and each push to main. It runs every step of the pull-request lane in the standards' order (format, workflows, deny, shear, clippy, tests, doctests, rustdoc). It leaves out the `features` step, which the library profile needs and deadband does not adopt. Its budget is ten minutes, the job's timeout.
-- Lane: `macos` in .github/workflows/ci.yml, on each pull request and each push to main, on a macOS runner. It runs clippy on all targets and the tests, so the macOS reader of the probe, which compiles only on macOS, is compiled, linted and tested. Its budget is ten minutes, the job's timeout.
-- Lane: `overhead` in .github/workflows/ci.yml, on each pull request and each push to main, on a macOS runner. It runs the ignored benchmark of crates/deadband/tests/overhead.rs on a release build, which fails when the idle daemon uses 1% of one core or 50 MB of resident memory, or the daemon's admission answer takes 5 ms at p95. It prints the client's start-up p95 too, as reported only, and never fails on it. A measure whose every attempt finds the benchmark's echo control slow, before or after it, passes and prints `not measured`; the load average decides nothing. Its budget is fifteen minutes, the job's timeout.
-- Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC and on demand (BASE-29). Nothing waits for it.
+- Lane: `lane` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC, so the scheduled run judges the crumbkit rules that scripts/compliance-results.sh maps onto its result. It runs every step of the pull-request lane in the standards' order (format, workflows, deny, shear, clippy, tests, doctests, rustdoc). It leaves out the `features` step, which the library profile needs and deadband does not adopt. Its budget is ten minutes, the job's timeout.
+- Lane: `macos` in .github/workflows/ci.yml, on each pull request, each push to main and each run started by hand, on a macOS runner. It runs clippy on all targets and the tests, so the macOS reader of the probe, which compiles only on macOS, is compiled, linted and tested. Its budget is ten minutes, the job's timeout.
+- Lane: `overhead` in .github/workflows/ci.yml, on each pull request, each push to main and each run started by hand, on a macOS runner. It runs the ignored benchmark of crates/deadband/tests/overhead.rs on a release build, which fails when the idle daemon uses 1% of one core or 50 MB of resident memory, or the daemon's admission answer takes 5 ms at p95. It prints the client's start-up p95 too, as reported only, and never fails on it. A measure whose every attempt finds the benchmark's echo control slow, before or after it, passes and prints `not measured`; the load average decides nothing. Its budget is fifteen minutes, the job's timeout.
+- Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC, on each push to main and on demand (BASE-29). Nothing waits for it.
+- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.2.0 commit, 0a812e558920213f93bbbf21a1cfdac56d73bdbe, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules of the artifact `compliance-results`, which the `results` job writes from the `lane` job's result with scripts/compliance-results.sh. Nothing waits for it.
 - Lane: `release` in .github/workflows/release.yml, on each pushed `v*` tag, on demand, and on a pull request that changes the workflow. It runs the advisory check (BASE-29) and the tests on Linux and macOS, builds auditable binaries (BASE-30) for aarch64-apple-darwin, x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu, and attaches them to a GitHub release only when it runs for a tag. Its budget is thirty minutes per job, the jobs' timeout.
 """
-purpose = "The pull-request lane stays within ten minutes on a small workspace and grows with the code. A daily advisory run catches an advisory published against a dependency already on main, and finding it after merge is safe because the advisory concerns code that is already on main."
+purpose = "The pull-request lane stays within ten minutes on a small workspace and grows with the code. A daily advisory run catches an advisory published against a dependency already on main, and finding it after merge is safe because the advisory concerns code that is already on main. The compliance run publishes main's report for the compliance page and checks nothing a pull request needs; when it fails after merge, the page marks deadband's column no_report until a later run on main uploads a valid report."
 realizations = [".github/workflows/ci.yml", ".github/workflows/release.yml"]
 
 [[decision]]

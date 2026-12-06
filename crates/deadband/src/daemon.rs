@@ -364,7 +364,7 @@ fn start_reclaim(
     let reclaim_log = Arc::clone(log);
     let started = spawn::thread("deadband-reclaim", move || {
         let (shared, log) = (reclaiming, reclaim_log);
-        let Some(_lock) = ReclaimLock::take(lock_directory.as_deref()) else {
+        let Some(_lock) = ReclaimLock::take(lock_directory.as_deref(), &log) else {
             note(
                 &log,
                 format_args!("another daemon is reclaiming, so this daemon starts no reclaim now"),
