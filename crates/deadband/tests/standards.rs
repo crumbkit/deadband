@@ -156,11 +156,32 @@ fn crumbkit_standards_toml_binds_each_rule_of_each_adopted_profile_once() {
     assert_eq!(unique, adopted_rules());
 }
 
+/// Returns the target triple of the host, as `cargo -vV` names it.
+fn host() -> String {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test asks cargo for the host's target triple"
+    )]
+    let mut command = Command::new(env!("CARGO"));
+    command.arg("-vV");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test asks cargo for the host's target triple"
+    )]
+    let output = command.output().expect("cargo starts");
+    assert!(output.status.success(), "`cargo -vV` fails: {output:?}");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("`cargo -vV` names the host")
+        .to_owned()
+}
+
 /// Returns the packages that `cargo metadata --offline` with `args` lists.
 fn packages(args: &[&str]) -> Vec<serde_json::Value> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test asks cargo for the workspace's packages"
+        reason = "the test asks cargo for the workspace's packages and their dependencies"
     )]
     let mut command = Command::new(env!("CARGO"));
     command
@@ -169,10 +190,16 @@ fn packages(args: &[&str]) -> Vec<serde_json::Value> {
         .current_dir(root());
     #[expect(
         clippy::disallowed_methods,
-        reason = "the test asks cargo for the workspace's packages"
+        reason = "the test asks cargo for the workspace's packages and their dependencies"
     )]
     let output = command.output().expect("cargo starts");
-    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.status.success(),
+        "`cargo metadata --format-version 1 --offline {}` fails. When the cargo home lacks a \
+         package that the command lists, `cargo fetch` downloads it: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cargo metadata prints JSON");
     metadata["packages"]
@@ -269,7 +296,9 @@ fn packaged_from(file: &Path, vcs_info: &str, commit: &str) -> Result<(), String
 /// Returns the path of the `.cargo_vcs_info.json` that Cargo unpacked with
 /// the crumbkit `version` that Cargo.lock locks.
 fn locked_crumbkit_vcs_info(version: &str) -> PathBuf {
-    let manifests: Vec<String> = packages(&[])
+    // A build fetches only the host's packages, so the listing keeps to the
+    // host's platform. crumbkit is a dependency on every platform.
+    let manifests: Vec<String> = packages(&["--filter-platform", &host()])
         .iter()
         .filter(|package| package["name"] == "crumbkit" && package["version"] == version)
         .filter_map(|package| package["manifest_path"].as_str().map(str::to_owned))
