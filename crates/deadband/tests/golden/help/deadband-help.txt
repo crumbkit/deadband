@@ -44,5 +44,8 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
+  -V, --version
+          Print version
+
 Topics: exit-codes. `deadband help <TOPIC>` prints one.
 Next: deadband <COMMAND> -h

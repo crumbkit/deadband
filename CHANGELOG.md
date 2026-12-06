@@ -8,6 +8,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- deadband adopts the rules of crumbkit's standard for the crumbkit crates
+  it uses, in `crumbkit-standards.toml`, and its compliance report holds
+  them. CI's `lane` job judges KIT-2, KIT-4, KIT-5, KIT-6, KIT-7, KIT-DUR-1,
+  KIT-DUR-2 and KIT-SKILL-1 through `scripts/compliance-results.sh`, and a
+  review in `standards.toml` judges KIT-1 and KIT-3. The `lane` job now also
+  runs on the daily schedule.
+- `deadband --version` prints deadband's version, so `flightdeck open
+  deadband` loads deadband (KIT-1).
 - `starmap.toml` declares the environment variables that deadband reads, and
   `mxv.toml` declares the daemon as the process `deadband`, on a socket of its
   own in the checkout, with tasks for the commands of the pull-request lane.
@@ -16,6 +24,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- deadband takes crumbkit 0.6.5.
 - deadband takes its four lock files, the daemon's `<socket>.lock`,
   `service.lock`, `reclaim.lock` and `jobs.lock`, through crumbkit-durable
   0.6.1's `PathLock`. The files keep their names, places and mode 0600, and
@@ -25,6 +34,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A reclaim that cannot make the state directory, or cannot open or lock
+  `reclaim.lock` for a reason other than another daemon holding it, such as a
+  lock file that another user owns, still runs, and the daemon log now says so
+  in one line that names the path and the error. Before, the reclaim ran
+  without the lock and the log said nothing.
 - `deadband status` and every program that reads a daemon's list of jobs
   now read a list from an older daemon that holds a job whose label has a
   control character, such as a line feed. Each control character in such a
