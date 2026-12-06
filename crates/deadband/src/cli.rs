@@ -181,30 +181,19 @@ impl<P: fmt::Debug> fmt::Debug for Machine<P> {
 /// Parses the process's command line, runs the command against `machine`
 /// and prints the result to standard output and standard error.
 pub fn run<P: Probe + Clone + Send + 'static>(machine: &Machine<P>) -> ExitCode {
-    let (cli, mut output) = match crumbkit::parse::<Cli>(&TOOL) {
+    let (cli, output) = match crumbkit::parse::<Cli>(&TOOL) {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit_code(),
     };
-    let exit = match cli.command {
-        Command::Status => return crumbkit::finish(output, STATUS, status(machine)),
-        Command::Run(args) => commands::run(&mut Sink::standard(), &mut output, machine, args),
-        Command::Daemon(args) => {
-            commands::daemon(&mut Sink::standard(), &mut output, machine, &args)
-        }
-        Command::Service { command } => {
-            commands::service(&mut Sink::standard(), output, machine, &command, true)
-        }
-        #[cfg(feature = "tui")]
-        Command::Top => commands::top(&mut Sink::standard(), &mut output, machine),
-        Command::Commands { command } => explore::commands(&mut Sink::standard(), output, &command),
-        Command::Schemas { command } => explore::schemas(&mut Sink::standard(), output, &command),
-        Command::Skills { command } => {
-            crumbkit_skills::run_to(&mut Sink::standard(), output, &[SKILL], command)
-        }
-        Command::Completion { command } => {
-            setup::completion(&mut Sink::standard(), output, &command)
-        }
-    };
+    // `crumbkit::finish` fits the status table to the terminal's width and
+    // colours it when the terminal allows, and crumbkit has no public way to
+    // build a sink that does the same, so status on the terminal takes this
+    // path. Every other command, and status through `run_to`, goes through
+    // `dispatch`.
+    if matches!(cli.command, Command::Status) {
+        return crumbkit::finish(output, STATUS, status(machine));
+    }
+    let exit = dispatch(&mut Sink::standard(), output, machine, cli.command, true);
     crumbkit::events::ended(exit, None)
 }
 
@@ -216,15 +205,31 @@ pub fn run_to<O: Write, W: Write, T: Into<OsString>, P: Probe + Clone + Send + '
     args: impl IntoIterator<Item = T>,
 ) -> u8 {
     let parsed = crumbkit::parse_to::<Cli>(sink, &TOOL, args);
-    let (cli, mut output) = match parsed {
+    let (cli, output) = match parsed {
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit(),
     };
-    match cli.command {
+    dispatch(sink, output, machine, cli.command, false)
+}
+
+/// Runs `command` against `machine` and prints the result to `sink`, for
+/// both `run` and `run_to`. `deadband service uninstall` asks its question
+/// at the terminal when `terminal` is true, and through `sink` otherwise.
+/// Returns the exit code.
+fn dispatch<O: Write, W: Write, P: Probe + Clone + Send + 'static>(
+    sink: &mut Sink<O, W>,
+    mut output: crumbkit::Run,
+    machine: &Machine<P>,
+    command: Command,
+    terminal: bool,
+) -> u8 {
+    match command {
         Command::Status => crumbkit::finish_to(sink, output, STATUS, status(machine)),
         Command::Run(args) => commands::run(sink, &mut output, machine, args),
         Command::Daemon(args) => commands::daemon(sink, &mut output, machine, &args),
-        Command::Service { command } => commands::service(sink, output, machine, &command, false),
+        Command::Service { command } => {
+            commands::service(sink, output, machine, &command, terminal)
+        }
         #[cfg(feature = "tui")]
         Command::Top => commands::top(sink, &mut output, machine),
         Command::Commands { command } => explore::commands(sink, output, &command),

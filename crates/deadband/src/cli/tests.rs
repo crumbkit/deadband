@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use crumbkit::Sink;
 
-use super::{EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, Machine, run_to};
+use super::{
+    Cli, EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, Machine, TOOL, dispatch,
+    run_to,
+};
 use crate::admit::{GIB, Hold, JobId, Lane, Threads};
 use crate::daemon::{Log, Settings, bind, serve};
 use crate::environment::Environment;
@@ -1241,6 +1244,24 @@ fn schemas_list_lists_the_status_document_and_the_config_file() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("deadband/status/v2"), "{out}");
     assert!(out.contains("deadband/config/v1"), "{out}");
+}
+
+#[test]
+fn dispatch_prints_what_run_to_prints_for_the_same_command() {
+    let test = Test::new(Fixed);
+    let args = ["deadband", "schemas", "list", "--json"];
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut sink = Sink::new(&mut out, &mut err);
+    let (cli, output) = crumbkit::parse_to::<Cli>(&mut sink, &TOOL, args).expect("the line parses");
+
+    let code = dispatch(&mut sink, output, &test.machine, cli.command, false);
+
+    let (given_code, given_out, given_err) = test.run(&args[1..]);
+    assert_eq!(code, 0, "{given_err}");
+    assert_eq!(code, given_code);
+    assert_eq!(String::from_utf8(out).expect("UTF-8"), given_out);
+    assert_eq!(String::from_utf8(err).expect("UTF-8"), given_err);
 }
 
 #[test]
