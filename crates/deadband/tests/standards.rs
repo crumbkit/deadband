@@ -1,7 +1,8 @@
 //! The checks that deadband's standards.toml adopts the rules of crumbkit's
-//! standard for each crumbkit crate deadband uses, and that
+//! standard for each crumbkit crate deadband uses, that
 //! scripts/compliance-results.sh gives each rule that the `lane` job checks
-//! that job's result.
+//! that job's result, and that it gives each case of the suite `gates` the
+//! result of the case's own job, which runs in every run that reports.
 
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
@@ -24,6 +25,10 @@ const LANE_RULES: [&str; 8] = [
     "KIT-DUR-2",
     "KIT-SKILL-1",
 ];
+
+/// The cases of the suite `gates`, in the order the script prints them. Each
+/// is the job of ci.yml with that name, and the ruleset of main requires both.
+const GATES: [&str; 2] = ["lane", "macos"];
 
 /// Each profile of crumbkit 0.6.5 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`.
@@ -444,21 +449,46 @@ fn entries(document: &serde_json::Value) -> Vec<serde_json::Value> {
     document["rules"].as_array().expect("a rules array").clone()
 }
 
+/// Returns the ids of the crumbkit rules that the `lane` job checks and of
+/// the cases of the suite `gates`, in the order the script prints them.
+fn printed_ids() -> Vec<String> {
+    let rules = LANE_RULES.iter().map(|rule| format!("crumbkit/{rule}"));
+    let cases = GATES.iter().map(|case| format!("gates/{case}"));
+    rules.chain(cases).collect()
+}
+
+/// Returns the entry of `document` whose id is `id`.
+fn entry(document: &serde_json::Value, id: &str) -> serde_json::Value {
+    entries(document)
+        .into_iter()
+        .find(|entry| entry["id"] == id)
+        .unwrap_or_else(|| panic!("the script prints no {id}: {document}"))
+}
+
 #[test]
-fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
-    for (result, expected) in [("success", "pass"), ("failure", "fail")] {
-        let document = results(&[&format!("lane={result}")]);
-        let entries = entries(&document);
-        let ids: Vec<String> = entries
+fn the_script_prints_each_lane_checked_rule_and_then_each_case_of_the_gates_once() {
+    for result in ["success", "failure", "cancelled", "skipped"] {
+        let document = results(&[&format!("lane={result}"), &format!("macos={result}")]);
+        let ids: Vec<String> = entries(&document)
             .iter()
             .map(|entry| entry["id"].as_str().expect("an id").to_owned())
             .collect();
-        let expected_ids: Vec<String> = LANE_RULES
-            .iter()
-            .map(|rule| format!("crumbkit/{rule}"))
-            .collect();
-        assert_eq!(ids, expected_ids);
-        for entry in &entries {
+        assert_eq!(ids, printed_ids(), "{result}");
+    }
+}
+
+#[test]
+fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
+    for (result, expected) in [("success", "pass"), ("failure", "fail")] {
+        // The macos job has the other result, so a rule that took it fails.
+        let other = if result == "success" {
+            "failure"
+        } else {
+            "success"
+        };
+        let document = results(&[&format!("lane={result}"), &format!("macos={other}")]);
+        for rule in LANE_RULES {
+            let entry = entry(&document, &format!("crumbkit/{rule}"));
             assert_eq!(entry["result"], expected, "{entry}");
         }
     }
@@ -467,7 +497,9 @@ fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
 #[test]
 fn the_script_marks_each_rule_not_run_when_the_lane_job_did_not_finish() {
     for result in ["skipped", "cancelled"] {
-        for entry in entries(&results(&[&format!("lane={result}")])) {
+        let document = results(&[&format!("lane={result}"), "macos=success"]);
+        for rule in LANE_RULES {
+            let entry = entry(&document, &format!("crumbkit/{rule}"));
             assert_eq!(entry["result"], "not_run", "{entry}");
             assert_eq!(
                 entry["code"],
@@ -479,20 +511,143 @@ fn the_script_marks_each_rule_not_run_when_the_lane_job_did_not_finish() {
 }
 
 #[test]
-fn the_script_refuses_a_missing_repeated_or_unknown_lane_and_admits_the_lane_once() {
+fn the_script_passes_a_case_of_the_gates_only_when_its_own_job_succeeded() {
+    for case in GATES {
+        for (result, expected, code) in [
+            ("success", "pass", None),
+            ("failure", "fail", None),
+            ("cancelled", "not_run", Some("deadband::lanes::cancelled")),
+            ("skipped", "not_run", Some("deadband::lanes::skipped")),
+        ] {
+            let args: Vec<String> = GATES
+                .iter()
+                .map(|job| {
+                    let given = if *job == case { result } else { "success" };
+                    format!("{job}={given}")
+                })
+                .collect();
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let document = results(&args);
+            for other in GATES {
+                let entry = entry(&document, &format!("gates/{other}"));
+                if other == case {
+                    assert_eq!(entry["result"], expected, "{args:?}: {entry}");
+                    assert_eq!(entry["code"].as_str(), code, "{args:?}: {entry}");
+                } else {
+                    assert_eq!(entry["result"], "pass", "{args:?}: {entry}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_script_refuses_a_missing_repeated_or_unknown_lane_and_admits_each_lane_once() {
     for args in [
         &[][..],
-        &["lane=success", "lane=success"][..],
+        &["lane=success"][..],
         &["macos=success"][..],
-        &["lane=done"][..],
+        &["lane=success", "macos=success", "lane=success"][..],
+        &["lane=success", "macos=success", "overhead=success"][..],
+        &["lane=success", "macos=done"][..],
+        &["lane=success", "macos="][..],
     ] {
         let output = script(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
         assert!(!output.stderr.is_empty(), "{args:?}: {output:?}");
     }
-    let output = script(&["lane=success"]);
+    let output = script(&["lane=success", "macos=success"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+fn standards_toml_declares_the_suite_gates_with_the_cases_that_the_script_prints() {
+    let standards = table("standards.toml");
+    let suites = tables(&standards, "suite");
+    let [suite] = suites.as_slice() else {
+        panic!("standards.toml declares one suite: {suites:?}");
+    };
+    assert_eq!(string(suite, "name"), "gates");
+    assert_eq!(strings(suite, "groups"), BTreeSet::from(["testing".into()]));
+    assert_eq!(
+        strings(suite, "cases"),
+        GATES.iter().map(|case| (*case).to_owned()).collect()
+    );
+}
+
+/// Returns the lines of the job `job` in the workflow `text`, from its key to
+/// the next line that is indented as little as the key.
+///
+/// This reads ci.yml by its indentation of two spaces for each level, which
+/// needs no YAML crate. Another layout makes the job unknown, and the test
+/// that asks for it fails.
+fn job_lines<'a>(text: &'a str, job: &str) -> Vec<&'a str> {
+    let key = format!("  {job}:");
+    let lines: Vec<&str> = text
+        .lines()
+        .skip_while(|line| *line != key)
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with("   "))
+        .collect();
+    assert!(!lines.is_empty(), "ci.yml has no job `{job}`");
+    lines
+}
+
+/// Returns the text of .github/workflows/ci.yml.
+fn ci() -> String {
+    std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("ci.yml is readable")
+}
+
+#[test]
+fn the_results_job_needs_each_case_of_the_gates_and_gives_the_script_its_result() {
+    let ci = ci();
+    let results = job_lines(&ci, "results");
+    let needs = format!("    needs: [{}]", GATES.join(", "));
+    assert!(results.contains(&needs.as_str()), "no `{needs}`");
+    for case in GATES {
+        let variable = case.to_uppercase();
+        let env = format!("{variable}: ${{{{ needs.{case}.result }}}}");
+        assert!(results.iter().any(|line| line.trim() == env), "no `{env}`");
+        let argument = format!("\"{case}=${variable}\"");
+        assert!(
+            results.iter().any(|line| line.contains(&argument)),
+            "no `{argument}`"
+        );
+    }
+}
+
+#[test]
+fn the_job_of_each_case_of_the_gates_runs_in_every_run_and_hides_no_failure() {
+    let ci = ci();
+    for case in GATES {
+        for line in job_lines(&ci, case) {
+            assert!(
+                !line.starts_with("    if:"),
+                "the job `{case}` skips some runs, and a run on main that skips it reports the \
+                 suite without a result: {line}"
+            );
+            assert!(
+                !line.contains("continue-on-error"),
+                "the job `{case}` can succeed although a step failed: {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_index_names_the_same_commit_of_crumbkit_standards() {
+    let standards = table("standards.toml");
+    let commits: BTreeSet<String> = tables(&standards, "adopt")
+        .into_iter()
+        .map(|adopt| string(&table(string(adopt, "index")), "groups_commit").to_owned())
+        .collect();
+    assert_eq!(
+        commits.len(),
+        1,
+        "trew names the standards commit in the report only when every index names the same \
+         one: {commits:?}"
+    );
 }
 
 /// Runs the built `deadband` binary with `args` and a cleared environment.
