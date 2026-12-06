@@ -156,22 +156,16 @@ fn crumbkit_standards_toml_binds_each_rule_of_each_adopted_profile_once() {
     assert_eq!(unique, adopted_rules());
 }
 
-/// Returns the dependency entries of every package of the workspace, as
-/// `cargo metadata --no-deps` lists them.
-fn direct_dependencies() -> Vec<serde_json::Value> {
+/// Returns the packages that `cargo metadata --offline` with `args` lists.
+fn packages(args: &[&str]) -> Vec<serde_json::Value> {
     #[expect(
         clippy::disallowed_methods,
         reason = "the test asks cargo for the workspace's packages"
     )]
     let mut command = Command::new(env!("CARGO"));
     command
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--offline",
-        ])
+        .args(["metadata", "--format-version", "1", "--offline"])
+        .args(args)
         .current_dir(root());
     #[expect(
         clippy::disallowed_methods,
@@ -181,8 +175,16 @@ fn direct_dependencies() -> Vec<serde_json::Value> {
     assert!(output.status.success(), "{output:?}");
     let metadata: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("cargo metadata prints JSON");
-    let packages = metadata["packages"].as_array().expect("a packages array");
-    packages
+    metadata["packages"]
+        .as_array()
+        .expect("a packages array")
+        .clone()
+}
+
+/// Returns the dependency entries of every package of the workspace, as
+/// `cargo metadata --no-deps` lists them.
+fn direct_dependencies() -> Vec<serde_json::Value> {
+    packages(&["--no-deps"])
         .iter()
         .flat_map(|package| package["dependencies"].as_array().into_iter().flatten())
         .cloned()
@@ -240,6 +242,111 @@ fn cargo_lock_holds_the_crumbkit_version_that_crumbkit_standards_toml_names_for_
             "Cargo.lock locks {name} at another version than crumbkit-standards.toml's \
              standards.version; a crumbkit update moves the map, its commit and the index too"
         );
+    }
+}
+
+/// Checks that `vcs_info`, the text of the `.cargo_vcs_info.json` at `file`
+/// that Cargo packages into a crate, names `commit` as the commit the crate
+/// was packaged from. The error says why it does not.
+fn packaged_from(file: &Path, vcs_info: &str, commit: &str) -> Result<(), String> {
+    let file = file.display();
+    let json: serde_json::Value = serde_json::from_str(vcs_info)
+        .map_err(|error| format!("{file} is not JSON, so it names no git.sha1: {error}"))?;
+    let sha1 = json["git"]["sha1"]
+        .as_str()
+        .ok_or_else(|| format!("{file} names no git.sha1: {json}"))?;
+    if sha1 == commit {
+        Ok(())
+    } else {
+        Err(format!(
+            "{file} says crumbkit was packaged from commit {sha1}, and \
+             crumbkit-standards.toml's standards.commit is {commit}; a crumbkit update moves \
+             standards.commit and the index standards/crumbkit.toml to the new release's commit"
+        ))
+    }
+}
+
+/// Returns the path of the `.cargo_vcs_info.json` that Cargo unpacked with
+/// the crumbkit `version` that Cargo.lock locks.
+fn locked_crumbkit_vcs_info(version: &str) -> PathBuf {
+    let manifests: Vec<String> = packages(&[])
+        .iter()
+        .filter(|package| package["name"] == "crumbkit" && package["version"] == version)
+        .filter_map(|package| package["manifest_path"].as_str().map(str::to_owned))
+        .collect();
+    match manifests.as_slice() {
+        [manifest] => Path::new(manifest).with_file_name(".cargo_vcs_info.json"),
+        other => panic!(
+            "cargo metadata lists crumbkit {version} {} times",
+            other.len()
+        ),
+    }
+}
+
+#[test]
+fn crumbkit_standards_toml_names_the_commit_that_the_locked_crumbkit_was_packaged_from() {
+    let map = table("crumbkit-standards.toml");
+    let standards = map
+        .get("standards")
+        .and_then(toml::Value::as_table)
+        .expect("the map names its standards");
+    let file = locked_crumbkit_vcs_info(string(standards, "version"));
+    let vcs_info = std::fs::read_to_string(&file).unwrap_or_else(|error| {
+        panic!(
+            "{} holds crumbkit's packaged commit; `cargo fetch` unpacks it: {error}",
+            file.display()
+        )
+    });
+    if let Err(why) = packaged_from(&file, &vcs_info, string(standards, "commit")) {
+        panic!("{why}");
+    }
+}
+
+/// The commit that crumbkit 0.6.5 was packaged from.
+const CRUMBKIT_0_6_5: &str = "345875840f1149c9655afd554b6c69e1a499e551";
+
+/// Returns a `.cargo_vcs_info.json` that names `sha1` as its git commit.
+fn vcs_info(sha1: &str) -> String {
+    format!(r#"{{"git": {{"sha1": "{sha1}"}}, "path_in_vcs": "crates/crumbkit"}}"#)
+}
+
+#[test]
+fn a_packaged_commit_other_than_the_maps_commit_is_refused_naming_both_commits() {
+    let other = "0000000000000000000000000000000000000000";
+    let why = packaged_from(
+        Path::new("crumbkit-0.6.6/.cargo_vcs_info.json"),
+        &vcs_info(other),
+        CRUMBKIT_0_6_5,
+    )
+    .expect_err("another commit is refused");
+    assert!(why.contains(other), "{why}");
+    assert!(why.contains(CRUMBKIT_0_6_5), "{why}");
+    assert!(
+        why.contains("a crumbkit update moves standards.commit and the index"),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_packaged_commit_equal_to_the_maps_commit_is_admitted() {
+    assert_eq!(
+        packaged_from(
+            Path::new("crumbkit-0.6.5/.cargo_vcs_info.json"),
+            &vcs_info(CRUMBKIT_0_6_5),
+            CRUMBKIT_0_6_5,
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_vcs_info_file_without_a_git_sha1_is_refused_naming_the_file() {
+    let file = "crumbkit-0.6.5/.cargo_vcs_info.json";
+    for text in [r#"{"path_in_vcs": "crates/crumbkit"}"#, "not JSON"] {
+        let why = packaged_from(Path::new(file), text, CRUMBKIT_0_6_5)
+            .expect_err("a file without git.sha1 is refused");
+        assert!(why.contains(file), "{text}: {why}");
+        assert!(why.contains("git.sha1"), "{text}: {why}");
     }
 }
 
