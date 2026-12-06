@@ -449,7 +449,9 @@ A daemon started with `DEADBAND_SOCKET` set ignores the config file, logs one
 line saying so, and runs no reclaimer and no `on_stuck` command. A reclaim
 holds a lock on `reclaim.lock` in the state directory while it runs, so
 daemons of one user never reclaim together; a daemon that finds the lock held
-logs one line and tries again after `reclaim_after`.
+logs one line and tries again after `reclaim_after`. A daemon that cannot open
+or lock `reclaim.lock`, or cannot make the state directory, logs one line that
+names the path and the error, and runs the reclaim without the lock.
 
 The daemon reads its config file once, when it starts. The file is
 `deadband/config.toml` in `$XDG_CONFIG_HOME`, or

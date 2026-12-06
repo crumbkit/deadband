@@ -11,7 +11,8 @@ Install deadband's skill:                   skills
 Set up shell completion:                    completion
 
 Options:
-  -h, --help  Print help (see more with '--help')
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version
 
 Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `deadband --help` describes them.
 Topics: exit-codes. `deadband help <TOPIC>` prints one.
