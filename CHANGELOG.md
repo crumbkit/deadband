@@ -28,7 +28,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- deadband takes crumbkit 0.6.5.
+- deadband takes crumbkit 0.6.10, with its adoption map and index moved to
+  that release.
 - deadband takes its four lock files, the daemon's `<socket>.lock`,
   `service.lock`, `reclaim.lock` and `jobs.lock`, through crumbkit-durable
   0.6.1's `PathLock`. The files keep their names, places and mode 0600, and
