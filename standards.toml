@@ -1,16 +1,19 @@
 # deadband's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
 # ci.yml on main that is not a pull request.
-# https://github.com/crumbkit/trew/blob/v0.4.0/docs/standards-toml.md
+# https://github.com/crumbkit/trew/blob/v0.5.0/docs/standards-toml.md
 # describes this file and the index.
 #
 # The `index` is written by trew's scripts/write-index at a later commit of
 # rust-standards than the map's `standards.commit`, because write-index
 # cannot read the adopted commit, whose rule tables have no Group column.
-# trew takes the rules from the map's bindings and uses the index only for
-# each rule's concern group and version pins. The map's commit moves only
-# with a standards upgrade, which is a change of its own.
-schema = "trew/standards/v1"
+# The index gives each rule its concern group and its profile, and its
+# version pins. trew reports every rule of each profile a map adopts: a
+# bound rule is judged, a rule named below in [[opt_out]] or
+# [[not_applicable]] reads as declared, and any other reads not_reported.
+# The map's commit moves only with a standards upgrade, which is a change
+# of its own.
+schema = "trew/standards/v2"
 repository = "crumbkit/deadband"
 set = "crumbkit/standards"
 
@@ -64,3 +67,21 @@ on = 2026-12-05
 rule = "crumbkit/KIT-3"
 by = "the review report of the pull request that adopted crumbkit 0.6.5's standard"
 on = 2026-12-05
+
+# Rules deadband decided not to meet. Each map exception in
+# rust-standards.toml covers only its listed paths; these entries say the
+# same for the rule as a whole, so the report reads them as opted out.
+
+[[opt_out]]
+rule = "rust-standards/DUR-1"
+reason = "The job history is an append-only JSON Lines file, and a temporary file with a rename cannot append. rust-standards.toml's DUR-1 exception says how each line stays readable."
+
+[[opt_out]]
+rule = "rust-standards/PROC-1"
+reason = "`deadband run` exists to run the command its caller names, so it takes an arbitrary program and arguments, and adds no privilege the caller lacks. rust-standards.toml's PROC-1 exception lists each such operation."
+
+# Rules whose subject deadband's code lacks.
+
+[[not_applicable]]
+rule = "rust-standards/BASE-24"
+reason = "deadband reads no credential of its own, so no code holds a secret and none calls expose_secret."
