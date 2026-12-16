@@ -541,11 +541,12 @@ limit in one reclaim; otherwise the daemon asks again after its wait. A
 reclaim runs beside admission, so a job that the machine can take starts
 while a reclaimer runs.
 
-A reclaimer that cannot start, exits with a code other than 0, prints
-something other than its report, or runs past `reclaim_timeout` counts as
-failed. A reclaimer that exits 1 and prints a report whose `failures` lists
-the items it could not reclaim does not fail: the daemon uses the report and
-names each failed item. The daemon logs a failure of a reclaimer in one line
+The daemon counts a reclaimer as failed if it cannot start, prints anything
+other than its JSON report, or runs past `reclaim_timeout`. The daemon also
+counts a reclaimer as failed if it exits with a code other than 0, with one
+exception: when it exits with code 1 and the `failures` field of its report
+lists items that it could not reclaim, the daemon uses the report and names
+up to three of those items. The daemon logs a failure of a reclaimer in one line
 and moves on to the next reclaimer. A failed reclaimer holds no job.
 deadband never signals or stops a reclaimer. When one runs past its timeout,
 the daemon logs that and keeps waiting for it, and starts no other reclaim,

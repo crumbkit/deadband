@@ -158,9 +158,9 @@ jobs:
           fallback: none
       # BASE-30: the binary records the dependency versions it contains.
       - run: cargo auditable build --release --locked --package deadband --target "$TARGET"
-      # deadband has no --version flag, and the version job already checks
-      # that the tag matches Cargo.toml, so this step checks only that the
-      # built binary starts and parses a command on its own system.
+      # The version job already checks that the release tag matches the
+      # version in Cargo.toml, so this step checks only that the built
+      # binary starts and parses a command on its operating system.
       - name: runs
         run: '"target/$TARGET/release/deadband" commands list --json > /dev/null'
       - run: |

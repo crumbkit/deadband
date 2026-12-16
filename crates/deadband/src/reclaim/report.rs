@@ -110,9 +110,10 @@ impl Report {
     }
 }
 
-/// An item that a reclaimer could not reclaim. Both texts are cut and
-/// cleaned as [`Label`] and [`Short`] are, so a reclaimer's output cannot
-/// add a line to the daemon's log or carry a terminal escape into it.
+/// An item that a reclaimer could not reclaim. deadband cuts `key` to 64
+/// bytes and `code` to 98 bytes. It replaces each control character in
+/// either value with a space, so a reclaimer's output cannot add a line to
+/// the daemon's log or put a terminal escape sequence in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FailedItem {
     /// The item's name, or `null` when the reclaimer gave none.
