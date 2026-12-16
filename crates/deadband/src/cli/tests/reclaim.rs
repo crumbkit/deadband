@@ -203,6 +203,29 @@ fn under_warn_pressure_the_daemon_runs_the_reclaimer_dry_then_for_real_and_statu
 }
 
 #[test]
+fn a_reclaimer_that_exits_1_with_a_failed_item_frees_memory_and_status_names_the_item() {
+    let reclaimer = Reclaimer::with(
+        "10s",
+        r#"echo '{"data":[{"name":"idle-one","state":"stopped","freed":2147483648}],"failures":[{"key":"triage","code":"mxv::workspace::busy"}]}'
+exit 1"#,
+    );
+    let test = Test::new(Warn);
+    start_daemon(&test, &reclaimer);
+    let out = status_until(&test, |out| out.contains(r#""freed_bytes":2147483648"#));
+    assert!(out.contains(r#""failed":null"#), "{out}");
+    assert!(
+        out.contains(r#""failures":[{"key":"triage","code":"mxv::workspace::busy"}]"#),
+        "{out}"
+    );
+    let (code, text, err) = test.run(&["status"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        text.contains(", freed 2 GiB, 1 item failed: triage (mxv::workspace::busy)\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_reclaimer_that_runs_past_its_timeout_is_logged_and_admission_continues() {
     let reclaimer = Reclaimer::with("100ms", "exec sleep 0.4");
     let test = Test::new(Warn);

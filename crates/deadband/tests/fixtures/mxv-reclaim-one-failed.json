@@ -1,0 +1,28 @@
+{
+    "schema": "mxv/reclaim/v1",
+    "data": [
+        {
+            "name": "idle-one",
+            "state": "stopped",
+            "freed": 16547840,
+            "containers": 0,
+            "active": "2026-12-16T04:35:43.915Z",
+            "reason": "its checkouts, commits and staged changes are unchanged for 0s, no mxv command named it for 0s, and no process outside phase works in it"
+        }
+    ],
+    "failures": [
+        {
+            "key": "triage",
+            "index": 1,
+            "code": "mxv::workspace::busy",
+            "message": "another mxv command holds the lock /tmp/mxv/state/mxv/phase/runs/06e7e24cf173b1184bff167fc0757339.json and has not released it",
+            "fields": {
+                "path": "/tmp/mxv/state/mxv/phase/runs/06e7e24cf173b1184bff167fc0757339.json"
+            },
+            "recovery": {
+                "kind": "hint",
+                "text": "wait for the other mxv command on this workspace to finish, such as an `mxv up` that waits for a unit to be ready, and run the command again"
+            }
+        }
+    ]
+}

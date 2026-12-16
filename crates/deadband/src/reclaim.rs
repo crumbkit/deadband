@@ -26,6 +26,7 @@ use crate::stuck;
 mod file;
 mod lock;
 pub(crate) mod program;
+mod report;
 #[cfg(test)]
 pub(crate) mod tests;
 mod text;
@@ -33,6 +34,7 @@ mod watch;
 mod worker;
 
 pub use self::lock::ReclaimLock;
+pub use self::report::{FailedItem, Failures, Kept, Report};
 pub(crate) use self::text::{ShownAge, parse_age};
 pub use self::watch::{MAX_REST, Reclaiming, Watch};
 pub use self::worker::reclaim;
@@ -230,13 +232,21 @@ pub enum Resource {
 
 impl Resource {
     /// Returns the value of `--need` that asks for this resource with the
-    /// size that `config` gives, such as `memory=4G`.
+    /// size that `config` gives, such as `memory=4G`. A size with no unit
+    /// counts bytes and gets a `B`, such as `memory=512B`, because a
+    /// reclaimer may refuse a number with no unit.
     #[must_use]
     pub fn need(self, config: &Config) -> String {
-        match self {
-            Self::Memory => format!("memory={}", config.memory),
-            Self::Disk => format!("disk={}", config.disk),
-        }
+        let (name, size) = match self {
+            Self::Memory => ("memory", &config.memory),
+            Self::Disk => ("disk", &config.disk),
+        };
+        let unit = if size.ends_with(|last: char| last.is_ascii_digit()) {
+            "B"
+        } else {
+            ""
+        };
+        format!("{name}={size}{unit}")
     }
 
     /// Returns the bytes that `config` asks for this resource.
@@ -246,88 +256,6 @@ impl Resource {
             Self::Disk => &config.disk,
         };
         size_bytes(size).unwrap_or(u64::MAX)
-    }
-}
-
-/// What a reclaimer printed with `--json`: the bytes it freed, or would
-/// free on a dry run, and the items that free any.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Report {
-    /// The sum of each item's `freed`.
-    pub freed_bytes: u64,
-    /// The `name` of each item whose `freed` is above 0.
-    pub items: Vec<String>,
-    /// Each item whose `state` is `kept`, with its `reason`.
-    pub kept: Vec<Kept>,
-}
-
-/// An item that a reclaimer leaves as it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Kept {
-    /// The item's `name`, or empty when it has none.
-    pub name: String,
-    /// The item's `reason`, or empty when it gives none.
-    pub why: String,
-}
-
-/// The fields of a reclaimer's JSON that deadband reads. It ignores every
-/// other field.
-#[derive(Deserialize)]
-struct Printed {
-    /// The items the reclaimer considered.
-    data: Vec<Item>,
-}
-
-/// One item of a reclaimer's `data`.
-#[derive(Deserialize)]
-struct Item {
-    /// The item's name, for the log.
-    #[serde(default)]
-    name: Option<String>,
-    /// The bytes the item freed, or would free on a dry run.
-    freed: u64,
-    /// What the reclaimer did or would do with the item, such as `kept`.
-    #[serde(default)]
-    state: Option<String>,
-    /// Why the reclaimer did that, for a kept item.
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-impl Report {
-    /// Reads a reclaimer's standard output: one JSON object whose `data`
-    /// is an array of objects, each with a `freed` number of bytes and an
-    /// optional `name`.
-    ///
-    /// # Errors
-    ///
-    /// Returns, in one line, why the output is not such an object.
-    pub fn parse(stdout: &[u8]) -> Result<Self, String> {
-        let printed: Printed = serde_json::from_slice(stdout).map_err(|error| one_line(&error))?;
-        let freed_bytes = printed
-            .data
-            .iter()
-            .fold(0_u64, |sum, item| sum.saturating_add(item.freed));
-        let kept = printed
-            .data
-            .iter()
-            .filter(|item| item.state.as_deref() == Some("kept"))
-            .map(|item| Kept {
-                name: item.name.clone().unwrap_or_default(),
-                why: item.reason.clone().unwrap_or_default(),
-            })
-            .collect();
-        let items = printed
-            .data
-            .into_iter()
-            .filter(|item| item.freed > 0)
-            .filter_map(|item| item.name)
-            .collect();
-        Ok(Self {
-            freed_bytes,
-            items,
-            kept,
-        })
     }
 }
 
@@ -347,6 +275,10 @@ pub struct Reclaimed {
     pub freed_bytes: Option<u64>,
     /// Why the reclaim failed, or `null` when it did not.
     pub failed: Option<String>,
+    /// The items that the reclaimer could not reclaim while it reclaimed
+    /// the others.
+    #[serde(flatten)]
+    pub failures: Failures,
 }
 
 impl fmt::Display for Reclaimed {
@@ -361,6 +293,9 @@ impl fmt::Display for Reclaimed {
         }
         if let Some(failed) = &self.failed {
             write!(f, ", failed: {failed}")?;
+        }
+        if !self.failures.is_empty() {
+            write!(f, ", {}", self.failures)?;
         }
         Ok(())
     }

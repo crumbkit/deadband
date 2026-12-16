@@ -683,6 +683,31 @@
         "total_bytes"
       ]
     },
+    "FailedItem": {
+      "description": "An item that a reclaimer could not reclaim. Both texts are cut and\ncleaned as [`Label`] and [`Short`] are, so a reclaimer's output cannot\nadd a line to the daemon's log or carry a terminal escape into it.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The code of the failure, such as `mxv::workspace::busy`.",
+          "$ref": "#/$defs/Short"
+        },
+        "key": {
+          "description": "The item's name, or `null` when the reclaimer gave none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "code"
+      ]
+    },
     "Hold": {
       "description": "Why a waiting job does not start yet.",
       "oneOf": [
@@ -995,6 +1020,21 @@
             "null"
           ]
         },
+        "failures": {
+          "description": "The items that the reclaimer could not reclaim, at most the first 8,\neach with the code of its failure. An older daemon sends none.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FailedItem"
+          }
+        },
+        "failures_more": {
+          "description": "How many items failed beyond those that `failures` lists.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
         "freed_bytes": {
           "description": "The bytes the reclaimer reported freeing, or `null` when it did not\nreport them.",
           "type": [
@@ -1018,7 +1058,9 @@
         "reclaimer",
         "need",
         "freed_bytes",
-        "failed"
+        "failed",
+        "failures",
+        "failures_more"
       ]
     },
     "Reclaiming": {
