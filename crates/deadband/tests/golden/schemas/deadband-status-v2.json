@@ -684,7 +684,7 @@
       ]
     },
     "FailedItem": {
-      "description": "An item that a reclaimer could not reclaim. Both texts are cut and\ncleaned as [`Label`] and [`Short`] are, so a reclaimer's output cannot\nadd a line to the daemon's log or carry a terminal escape into it.",
+      "description": "An item that a reclaimer could not reclaim. deadband cuts `key` to 64\nbytes and `code` to 98 bytes. It replaces each control character in\neither value with a space, so a reclaimer's output cannot add a line to\nthe daemon's log or put a terminal escape sequence in it.",
       "type": "object",
       "properties": {
         "code": {

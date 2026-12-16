@@ -6,70 +6,84 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
 ### Added
 
-- deadband's compliance report holds the suite `gates`, whose cases are the
-  CI jobs that main requires, `lane` and `macos`, and names the
-  crumbkit/standards commit that its rules' groups come from. The `macos`
-  job now also runs on the daily schedule.
-- deadband adopts the rules of crumbkit's standard for the crumbkit crates
-  it uses, in `crumbkit-standards.toml`, and its compliance report holds
-  them. CI's `lane` job judges KIT-2, KIT-4, KIT-5, KIT-6, KIT-7, KIT-DUR-1,
-  KIT-DUR-2 and KIT-SKILL-1 through `scripts/compliance-results.sh`, and a
-  review in `standards.toml` judges KIT-1 and KIT-3. The `lane` job now also
-  runs on the daily schedule.
-- `deadband --version` prints deadband's version, so `flightdeck open
-  deadband` loads deadband (KIT-1).
-- `starmap.toml` declares the environment variables that deadband reads, and
-  `mxv.toml` declares the daemon as the process `deadband`, on a socket of its
-  own in the checkout, with tasks for the commands of the pull-request lane.
-  A test checks that `starmap.toml` names exactly the variables that the
-  code lists.
+- `deadband --version` prints deadband's version, such as `deadband 0.5.0`.
+  `flightdeck open deadband` needs this command to load deadband, so it
+  refuses to load version 0.4.0.
+- The new `starmap.toml` lists the environment variables that deadband's own
+  code reads, and a test checks it against the lists in that code. The new
+  `mxv.toml` runs a checkout's daemon on a socket of its own, which jumpgate
+  can connect another app to, and has tasks for formatting, clippy, the tests
+  and the documentation tests.
+- deadband now adopts the rules of crumbkit's standard for the crumbkit
+  crates it uses. `crumbkit-standards.toml` lists each rule and its check,
+  and the compliance report shows the results.
+- deadband's compliance report shows the results of the CI checks `lane` and
+  `macos`, which now also run daily, and names the crumbkit/standards commit
+  that its rules' groups come from.
 
 ### Changed
 
-- deadband takes crumbkit 0.6.10, with its adoption map and index moved to
-  that release.
-- deadband takes its four lock files, the daemon's `<socket>.lock`,
-  `service.lock`, `reclaim.lock` and `jobs.lock`, through crumbkit-durable
-  0.6.1's `PathLock`. The files keep their names, places and mode 0600, and
-  every refusal keeps its code and exit status. A lock file that another user
-  owns is still refused; the reason now reads `<path> is owned by user <uid>,
-  not user <uid>`.
+- deadband now uses crumbkit-durable's `PathLock` to lock its four lock
+  files: the daemon's `<socket>.lock`, `service.lock`, `reclaim.lock` and
+  `jobs.lock`. The files keep their names, locations and owner-only
+  permissions (mode 0600), and deadband 0.4.0 and 0.5.0 respect each other's
+  locks. When deadband refuses to go on because of a lock file, the error
+  code and exit status are the same as before. When another user owns a lock
+  file that deadband can open, the reason now reads `<path> is owned by user
+  <owner's uid>, not user <your uid>`, so it also names the user who runs
+  deadband.
+- deadband now uses crumbkit 0.6.10, and deadband's own adoption map and
+  index of crumbkit's standard name that release.
+- In the library, `daemon::serve` now takes the `Bound` value that
+  `daemon::bind` returns, instead of the listener.
+  `reclaim::ReclaimLock::take` now requires the daemon's log as its second
+  argument. Code that constructs a `reclaim::Report` or `reclaim::Reclaimed`
+  value must now set its new `failures` field.
 
 ### Fixed
 
-- A reclaimer that exits 1 and prints a report whose `failures` names at
-  least one item no longer fails as a whole. The daemon uses the report,
-  makes the real run and counts the bytes freed. The log and `deadband
-  status` name each failed item by key and code, such as `1 item failed:
-  triage (mxv::workspace::busy)`, at most three on a line. Before, one
-  workspace that `mxv reclaim` could not measure or stop kept the daemon from
-  reclaiming anything. `deadband status --json` gains `failures` and
-  `failures_more` in `reclaim`. In the library, `reclaim::Report` and
-  `reclaim::Reclaimed` have a `failures` field.
-- A `reclaim_memory` or `reclaim_disk` with no unit, such as `"512"`, now
-  asks a reclaimer for `memory=512B`. Before, it asked for `memory=512`,
-  which `mxv reclaim` refuses, so every reclaim failed.
-- A reclaim that cannot make the state directory, or cannot open or lock
-  `reclaim.lock` for a reason other than another daemon holding it, such as a
-  lock file that another user owns, still runs, and the daemon log now says so
-  in one line that names the path and the error. Before, the reclaim ran
-  without the lock and the log said nothing.
-- `deadband status` and every program that reads a daemon's list of jobs
-  now read a list from an older daemon that holds a job whose label has a
-  control character, such as a line feed. Each control character in such a
-  label shows as a space. Before, `status` could not read the list, printed
-  `daemon: not running` and showed no jobs. A daemon still refuses a request
-  whose label holds a control character, and a request whose job is not a
-  JSON object.
-- A daemon whose lock file was replaced after it locked the file and before
-  it started serving now stops at its next alive check. Before, it recorded
-  the new file as its own and kept serving while a second daemon could lock
-  the new file.
-- When another program replaces a lock file while deadband is locking it,
-  deadband now opens and locks the new file, up to three times, instead of
-  holding a lock on a file that is no longer at the path.
+- When a reclaimer exits with code 1 and its report lists items that it could
+  not reclaim in `failures`, the daemon now accepts the report, carries out
+  the reclaim and counts the bytes freed. Previously, the daemon treated that
+  reclaimer as failed. When `mxv reclaim` could not measure one workspace,
+  its dry run failed, so the daemon never started the real run and
+  `mxv reclaim` freed nothing. The daemon log and `deadband status` show up
+  to three failed items, each with its key and error code, and count any
+  others, for example `1 item failed: triage (mxv::workspace::busy)`. In
+  `deadband status --json`, `failures` in the daemon's `reclaim` field lists
+  up to eight failed items, and `failures_more` counts any others.
+- A `reclaim_memory` or `reclaim_disk` setting without a unit, such as
+  `reclaim_memory = "512"`, now asks the reclaimer for that number of bytes
+  with a `B`, such as `memory=512B`. Previously, the daemon passed
+  `memory=512`, which `mxv reclaim` refuses, so `mxv reclaim` failed
+  whenever the daemon asked it for that resource.
+- `deadband status`, and every other program that uses this version of the
+  library to read a daemon's list of jobs, can now read the list of an older
+  daemon even when a job label contains a control character, such as a line
+  feed. Each control character in the label appears as a space. Previously,
+  `deadband status` could not read that list, so it showed no jobs and could
+  give a wrong state for the running daemon. A daemon still refuses a request
+  whose job label contains a control character, and now also refuses a
+  request that does not give its job as a JSON object.
+- When an error keeps the daemon from taking `reclaim.lock`, the daemon now
+  logs one line with the path and the error, such as when another user owns
+  the lock file or the daemon cannot create the state directory. The reclaim
+  still runs without the lock. Previously, the reclaim ran without the lock
+  and the daemon logged nothing. When another daemon holds the lock, this
+  daemon still skips the reclaim and can try again after `reclaim_after` if
+  memory or disk is still short.
+- If another program replaces the daemon's lock file after the daemon locks
+  it but before the daemon starts accepting requests, the daemon now stops
+  within about a minute. Previously, the daemon treated the replacement file
+  as its own and kept accepting requests, while a second daemon could lock
+  that same file.
+- If another program replaces a lock file while deadband is locking it,
+  deadband now opens and locks the replacement file, trying up to three
+  times, instead of keeping a lock on the old file.
 
 ## [0.4.0] - 2026-11-17
 
