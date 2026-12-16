@@ -488,14 +488,16 @@ installed later works at the next reclaim without a restart. A reclaim whose
 program cannot start records `it could not start <program>: <error>`, which
 `deadband status` shows.
 
-A size is a whole number with an optional `K`, `M`, `G` or `T`, each a
-power of 1024. An age is a number with a unit, such as `90s`, `5m` or
-`1h`. `reclaim_after` must be at least 10 seconds, and `reclaim_timeout`
-more than 0. `warm_dirs` lists directories, relative to a job's checkout, and
-only the job history reads it. Without the file, or without a `[[reclaim]]`
-table, the daemon never reclaims. A file that cannot be read, has an unknown
-key or breaks one of these limits turns reclaiming off, and the daemon's log
-says why in one line.
+A size is a whole number with an optional `K`, `M`, `G` or `T`, each a power
+of 1024. A size with no unit counts bytes, and deadband adds a `B` when it
+passes the size on, so `reclaim_memory = "512"` asks for `memory=512B`. An
+age is a number with a unit, such as `90s`, `5m` or `1h`. `reclaim_after`
+must be at least 10 seconds, and `reclaim_timeout` more than 0. `warm_dirs`
+lists directories, relative to a job's checkout, and only the job history
+reads it. Without the file, or without a `[[reclaim]]` table, the daemon
+never reclaims. A file that cannot be read, has an unknown key or breaks one
+of these limits turns reclaiming off, and the daemon's log says why in one
+line.
 
 `kind_tools` lists program file names. The job history and the short command
 that `status` and `top` show both read it.
@@ -520,16 +522,16 @@ daemon:
 2. When the dry run plans to free any bytes, runs the same command without
    `--dry-run`, and logs what the reclaimer freed.
 
-The daemon stops asking once the reclaimers have freed the need. It runs
-at most one reclaim at a time. After a reclaim of memory, memory must stay
-short for another `reclaim_after` before the next one. Memory and disk
-each keep their own wait, so a disk reclaim that frees nothing never holds
-back a memory reclaim, and the reverse. After a reclaim of a resource, the
-daemon waits `reclaim_after` before it reclaims that resource again. Each
-reclaim in a row that frees nothing doubles that wait, up to 30 minutes,
-and the log says that a reclaimer would free nothing only for the first of
-them. The wait returns to `reclaim_after` once a reclaim frees something
-or the resource is no longer short.
+The daemon stops asking once the reclaimers have freed the need. It runs at
+most one reclaim at a time. After a reclaim of memory, memory must stay
+short for another `reclaim_after` before the next one. Memory and disk each
+keep their own wait, so a disk reclaim that frees nothing never holds back a
+memory reclaim, and the reverse. After a reclaim of a resource, the daemon
+waits `reclaim_after` before it reclaims that resource again. Each reclaim
+in a row that frees nothing doubles that wait, up to 30 minutes, and the log
+says that a reclaimer would free nothing only for the first of them, unless
+the reclaimer names a failed item. The wait returns to `reclaim_after` once
+a reclaim frees something or the resource is no longer short.
 
 The disk need is a fixed size, 20G unless `reclaim_disk` sets another. On
 a large disk, freeing 20G may leave free space under 3% of the disk, which
@@ -541,24 +543,26 @@ while a reclaimer runs.
 
 A reclaimer that cannot start, exits with a code other than 0, prints
 something other than its report, or runs past `reclaim_timeout` counts as
-failed. The daemon logs the failure in one line and moves on to the next
-reclaimer. A failed reclaimer holds no job. deadband never signals or
-stops a reclaimer. When one runs past its timeout, the daemon logs that
-and keeps waiting for it, and starts no other reclaim, until it exits or
-runs for 10 times `reclaim_timeout` (50 minutes with the default), its
-ceiling. Past the ceiling, the daemon logs one line that names the
-reclaimer and its process ID, stops waiting for it and leaves it running.
-The reclaim ends there and counts as failed with `ran past its ceiling of
-<ceiling>`, which `status` and `top` show, and the next reclaim may start,
-from this daemon or another. If the reclaimer exits later, the daemon
-discards its output and logs its exit in one line.
+failed. A reclaimer that exits 1 and prints a report whose `failures` lists
+the items it could not reclaim does not fail: the daemon uses the report and
+names each failed item. The daemon logs a failure of a reclaimer in one line
+and moves on to the next reclaimer. A failed reclaimer holds no job.
+deadband never signals or stops a reclaimer. When one runs past its timeout,
+the daemon logs that and keeps waiting for it, and starts no other reclaim,
+until it exits or runs for 10 times `reclaim_timeout` (50 minutes with the
+default), its ceiling. Past the ceiling, the daemon logs one line that names
+the reclaimer and its process ID, stops waiting for it and leaves it
+running. The reclaim ends there and counts as failed with `ran past its
+ceiling of <ceiling>`, which `status` and `top` show, and the next reclaim
+may start, from this daemon or another. If the reclaimer exits later, the
+daemon discards its output and logs its exit in one line.
 
 The reclaimer reads nothing on standard input, and the daemon discards its
 standard error. Once the reclaimer exits, the daemon reads what its standard
 output already holds and stops there, so it keeps the whole report however
 loaded the machine is, and output that a background process writes after
 that is dropped. It prints one JSON object on standard output. deadband
-reads only `data`, an array of objects, and two fields of each object:
+reads `data`, an array of objects, and these fields of each object:
 
 | Field | Meaning |
 | --- | --- |
@@ -567,8 +571,18 @@ reads only `data`, an array of objects, and two fields of each object:
 | `state` | `kept` marks an item that the reclaimer leaves as it is. `top` lists it in the plan. Optional. |
 | `reason` | Why a `kept` item stays, such as `jobs queued`. Optional. |
 
-deadband adds up `freed` across `data` and ignores every other field. For
-example:
+deadband also reads `failures`, an optional array of objects, one for each
+item that the reclaimer could not reclaim:
+
+| Field | Meaning |
+| --- | --- |
+| `code` | The code of the failure, such as `mxv::workspace::busy`. deadband ignores an entry without one. |
+| `key` | The item's name. An item without one is shown by its code alone. Optional. |
+
+deadband adds up `freed` across `data` and ignores every other field. The
+log and `deadband status` name at most three failed items and count the
+rest. They show at most 64 bytes of a `key` and 98 bytes of a `code`, with
+each control character replaced by a space. For example:
 
 ```json
 {"data": [{"name": "idle-one", "freed": 5368709120}, {"name": "busy", "freed": 0}]}
@@ -576,11 +590,13 @@ example:
 
 `deadband status` shows the last reclaim: which reclaimer ran, the need it
 asked for, how long ago it ended, the bytes it reported freeing and why it
-failed, if it did, such as
-`last reclaim: workspaces asked for memory=4G 3m ago, freed 2 GiB`.
-`deadband status --json` gives the same in the daemon's `reclaim` field,
-where `at` is the time the reclaim ended in RFC 3339 in UTC with
-milliseconds.
+failed, if it did, such as `last reclaim: workspaces asked for memory=4G 3m
+ago, freed 2 GiB`. When items failed, the line ends with them, such as `, 1
+item failed: triage (mxv::workspace::busy)`. `deadband status --json` gives
+the same in the daemon's `reclaim` field, where `at` is the time the reclaim
+ended in RFC 3339 in UTC with milliseconds, `failures` lists the first 8
+failed items with their `key` and `code`, and `failures_more` counts the
+rest.
 
 While a reclaimer runs, `deadband status` also shows `reclaiming: <need>, started
 <time> ago`, and `deadband status --json` gives it in

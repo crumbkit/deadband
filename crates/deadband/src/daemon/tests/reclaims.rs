@@ -10,7 +10,7 @@ use crate::job::CommandLine;
 use crate::probe::Pressure;
 use crate::protocol::{ReclaimRun, ReclaimRunState, ReclaimerRow};
 use crate::reclaim::tests::Left;
-use crate::reclaim::{Config, Kept, ReclaimLock, Reclaimed, Reclaimer, Report};
+use crate::reclaim::{Config, Failures, Kept, ReclaimLock, Reclaimed, Reclaimer, Report};
 
 fn secs(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
@@ -38,6 +38,7 @@ fn outcome(freed: Option<u64>, failed: Option<&str>) -> Reclaimed {
         need: "memory=4G".to_owned(),
         freed_bytes: freed,
         failed: failed.map(str::to_owned),
+        failures: Failures::default(),
     }
 }
 
@@ -170,6 +171,7 @@ fn a_dry_run_plan_shows_while_the_reclaim_runs_and_ends_with_its_reclaimer() {
                 why: "no name".to_owned(),
             },
         ],
+        failures: Failures::default(),
     };
     let reclaimer = config().reclaimers.remove(0);
     history.planned(&reclaimer, &report);
@@ -202,6 +204,7 @@ fn a_plan_names_at_most_eight_items_on_each_side_and_counts_the_rest() {
                 why: String::new(),
             })
             .collect(),
+        failures: Failures::default(),
     };
     history.planned(&config().reclaimers[0], &report);
     let plan = history.plan().expect("a plan");

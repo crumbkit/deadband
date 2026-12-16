@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 use super::{
-    Config, Kept, Reclaimed, Reclaimer, Report, Resource, ShownAge, Watch, parse_age, reclaim,
-    size_bytes,
+    Config, Failures, Kept, Reclaimed, Reclaimer, Report, Resource, ShownAge, Watch, parse_age,
+    reclaim, size_bytes,
 };
 use crate::admit::GIB;
 use crate::daemon::Log;
 use crate::job::CommandLine;
+use crate::protocol::Label;
 
 const AFTER: Duration = Duration::from_secs(60);
 
@@ -250,8 +251,113 @@ fn a_report_adds_up_the_freed_bytes_and_names_the_items_that_free_any() {
                 name: "b".to_owned(),
                 why: String::new(),
             }],
+            failures: Failures::default(),
         })
     );
+}
+
+/// What `mxv reclaim --json` printed, with exit code 1, when it stopped the
+/// workspace `idle-one` and another process held the lock of `triage`,
+/// with the temporary directory in its paths shortened.
+const MXV_ONE_FAILED: &str = include_str!("../../tests/fixtures/mxv-reclaim-one-failed.json");
+
+/// Returns the failures that a report with `failures` as its JSON holds.
+fn failures_of(failures: &serde_json::Value) -> Failures {
+    let stdout = serde_json::json!({"data": [], "failures": failures}).to_string();
+    Report::parse(stdout.as_bytes()).expect("a report").failures
+}
+
+/// Returns the JSON of `count` failures with the keys `a`, `b` and so on.
+fn failed_items(count: u8) -> serde_json::Value {
+    (0..count)
+        .map(|each| {
+            let key = char::from(b'a' + each).to_string();
+            serde_json::json!({"key": key, "code": "x::busy"})
+        })
+        .collect()
+}
+
+#[test]
+fn a_report_reads_the_key_and_code_of_each_failed_item_that_mxv_prints() {
+    let report = Report::parse(MXV_ONE_FAILED.as_bytes()).expect("a report");
+    assert!(report.freed_bytes > 0, "{report:?}");
+    assert_eq!(report.items, vec!["idle-one".to_owned()]);
+    let [failed] = report.failures.listed.as_slice() else {
+        panic!("one failed item: {:?}", report.failures);
+    };
+    assert_eq!(failed.key.as_ref().map(Label::as_str), Some("triage"));
+    assert_eq!(failed.code.as_str(), "mxv::workspace::busy");
+    assert_eq!(report.failures.more, 0);
+}
+
+#[test]
+fn failed_items_are_named_up_to_three_and_the_rest_counted() {
+    let shown = |count| failures_of(&failed_items(count)).to_string();
+    assert_eq!(shown(1), "1 item failed: a (x::busy)");
+    assert_eq!(shown(2), "2 items failed: a (x::busy), b (x::busy)");
+    assert_eq!(
+        shown(3),
+        "3 items failed: a (x::busy), b (x::busy), c (x::busy)"
+    );
+    assert_eq!(
+        shown(5),
+        "5 items failed: a (x::busy), b (x::busy), c (x::busy) and 2 more"
+    );
+    assert_eq!(
+        shown(20),
+        "20 items failed: a (x::busy), b (x::busy), c (x::busy) and 17 more"
+    );
+}
+
+#[test]
+fn a_report_keeps_at_most_eight_failed_items_and_counts_the_rest() {
+    let failures = failures_of(&failed_items(20));
+    assert_eq!(failures.listed.len(), 8);
+    assert_eq!(failures.more, 12);
+    let failures = failures_of(&failed_items(8));
+    assert_eq!(failures.listed.len(), 8);
+    assert_eq!(failures.more, 0);
+}
+
+#[test]
+fn a_failed_item_without_a_key_shows_its_code_alone() {
+    let failures = failures_of(&serde_json::json!([
+        {"code": "x::busy"},
+        {"key": null, "code": "x::busy"},
+        {"key": "\n", "code": "x::busy"},
+    ]));
+    assert_eq!(
+        failures.to_string(),
+        "3 items failed: x::busy, x::busy, x::busy"
+    );
+}
+
+#[test]
+fn a_failed_item_cannot_add_a_line_or_an_escape_or_a_long_text() {
+    let failures = failures_of(&serde_json::json!([{
+        "key": format!("a\ndeadband: forged\u{1b}[2J{}", "k".repeat(5000)),
+        "code": format!("x\r\n\u{9b}31m{}", "c".repeat(5000)),
+    }]));
+    let shown = failures.to_string();
+    assert!(!shown.chars().any(char::is_control), "{shown:?}");
+    assert!(
+        shown.starts_with("1 item failed: a deadband: forged [2Jkk"),
+        "{shown:?}"
+    );
+    assert!(shown.len() < 200, "{shown:?}");
+}
+
+#[test]
+fn a_report_ignores_a_failures_field_that_lists_no_code() {
+    for failures in [
+        serde_json::json!(null),
+        serde_json::json!(3),
+        serde_json::json!([]),
+        serde_json::json!(["triage"]),
+        serde_json::json!([{"key": "triage"}, {"key": "triage", "code": 7}, {"code": " "}]),
+    ] {
+        assert!(failures_of(&failures).is_empty(), "{failures}");
+    }
 }
 
 #[test]
@@ -289,6 +395,14 @@ fn a_report_that_is_not_json_is_refused_in_one_line() {
 fn a_resource_names_itself_as_the_need_argument_does() {
     assert_eq!(Resource::Memory.need(&Config::default()), "memory=4G");
     assert_eq!(Resource::Disk.need(&Config::default()), "disk=20G");
+}
+
+#[test]
+fn a_size_without_a_unit_is_asked_for_in_bytes_with_a_b() {
+    let config =
+        Config::parse("reclaim_memory = \"512\"\nreclaim_disk = \"1024\"\n").expect("it parses");
+    assert_eq!(Resource::Memory.need(&config), "memory=512B");
+    assert_eq!(Resource::Disk.need(&config), "disk=1024B");
 }
 
 #[test]
@@ -688,6 +802,93 @@ fn a_real_run_that_exits_with_an_error_still_counts_the_bytes_it_reported() {
     assert_eq!(last.failed.as_deref(), Some("it exited with code 1"));
 }
 
+/// A report that frees 2 GiB and names `failures` as the items that failed.
+fn report_with(failures: &str) -> String {
+    format!(r#"{{"data":[{{"name":"idle-one","freed":2147483648}}],"failures":{failures}}}"#)
+}
+
+#[test]
+fn a_reclaimer_that_exits_1_with_a_failed_item_still_gets_its_real_run() {
+    let scripts = Scripts::new();
+    let reclaimer = scripts.script(
+        "workspaces",
+        &format!(
+            "echo \"$*\" >> '{calls}'\n\
+             case \"$*\" in *--dry-run*) echo '{dry}';; *) echo '{real}';; esac\nexit 1\n",
+            calls = scripts.0.join("calls").display(),
+            dry = report_with(r#"[{"key":"triage","code":"mxv::record::unreadable"}]"#),
+            real = report_with(r#"[{"key":"triage","code":"mxv::workspace::busy"}]"#),
+        ),
+    );
+    let (freed, records, log) = run(vec![reclaimer], false);
+    assert_eq!(
+        scripts.calls(),
+        "--need memory=4G --dry-run\n--need memory=4G\n"
+    );
+    assert_eq!(freed, 2 * GIB);
+    let [last] = records.as_slice() else {
+        panic!("one record: {records:?}");
+    };
+    assert_eq!(last.freed_bytes, Some(2 * GIB));
+    assert_eq!(last.failed, None);
+    assert_eq!(
+        last.failures.to_string(),
+        "1 item failed: triage (mxv::workspace::busy)"
+    );
+    assert_eq!(
+        log,
+        "deadband: the reclaimer workspaces would free 2 GiB for memory=4G: idle-one; 1 item failed: triage (mxv::record::unreadable)\n\
+         deadband: the reclaimer workspaces freed 2 GiB for memory=4G; 1 item failed: triage (mxv::workspace::busy)\n"
+    );
+}
+
+#[test]
+fn a_reclaimer_that_exits_1_with_no_failed_item_fails() {
+    let scripts = Scripts::new();
+    let reclaimer = scripts.script(
+        "workspaces",
+        &format!(
+            "echo \"$*\" >> '{}'\necho '{}'\nexit 1\n",
+            scripts.0.join("calls").display(),
+            report_with("[]")
+        ),
+    );
+    let (freed, records, log) = run(vec![reclaimer], false);
+    assert_eq!(freed, 0);
+    assert_eq!(scripts.calls(), "--need memory=4G --dry-run\n");
+    assert_eq!(records[0].failed.as_deref(), Some("it exited with code 1"));
+    assert_eq!(
+        log,
+        "deadband: the reclaimer workspaces failed on a dry run for memory=4G: it exited with code 1\n"
+    );
+}
+
+#[test]
+fn a_reclaimer_that_exits_with_another_code_fails_whatever_its_report_names() {
+    let scripts = Scripts::new();
+    let failures = report_with(r#"[{"key":"triage","code":"mxv::workspace::busy"}]"#);
+    let reclaimer = scripts.script("workspaces", &format!("echo '{failures}'\nexit 2\n"));
+    let (freed, records, _) = run(vec![reclaimer], false);
+    assert_eq!(freed, 0);
+    assert_eq!(records[0].failed.as_deref(), Some("it exited with code 2"));
+    assert!(records[0].failures.is_empty());
+}
+
+#[test]
+fn a_quiet_reclaim_still_logs_a_plan_of_nothing_that_names_a_failed_item() {
+    let scripts = Scripts::new();
+    let report = r#"{"data":[],"failures":[{"key":"triage","code":"mxv::record::unreadable"}]}"#;
+    let reclaimer = scripts.script("workspaces", &format!("echo '{report}'\nexit 1\n"));
+    let (_, records, log) = run(vec![reclaimer], true);
+    assert_eq!(
+        log,
+        "deadband: the reclaimer workspaces would free 0 MiB for memory=4G: nothing; 1 item failed: triage (mxv::record::unreadable)\n"
+    );
+    assert_eq!(records[0].freed_bytes, Some(0));
+    assert_eq!(records[0].failed, None);
+    assert!(!records[0].failures.is_empty());
+}
+
 #[test]
 fn the_config_file_reads_the_stuck_keys() {
     let text =
@@ -723,7 +924,47 @@ fn reclaimed(at: std::time::SystemTime, now: std::time::SystemTime) -> Reclaimed
         need: "memory=4G".to_owned(),
         freed_bytes: Some(2 * GIB),
         failed: None,
+        failures: Failures::default(),
     }
+}
+
+#[test]
+fn the_last_reclaim_names_the_items_that_failed_in_text() {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(1_791_374_467);
+    let mut last = reclaimed(at, at + Duration::from_secs(3 * 60 + 5));
+    last.failures = failures_of(&serde_json::json!([
+        {"key": "triage", "code": "mxv::workspace::busy"}
+    ]));
+    assert_eq!(
+        last.to_string(),
+        "last reclaim: workspaces asked for memory=4G 3m ago, freed 2 GiB, 1 item failed: triage (mxv::workspace::busy)"
+    );
+}
+
+#[test]
+fn a_reclaim_from_a_daemon_that_sends_no_failures_reads_as_one_with_none() {
+    let at = std::time::UNIX_EPOCH;
+    let mut json = serde_json::to_value(reclaimed(at, at)).expect("the reclaim serializes");
+    let object = json.as_object_mut().expect("an object");
+    assert!(object.remove("failures").is_some());
+    object.remove("failures_more");
+    let read: Reclaimed = serde_json::from_value(json).expect("the reclaim reads");
+    assert!(read.failures.is_empty());
+}
+
+#[test]
+fn a_reclaim_holds_its_failed_items_in_json_and_reads_them_back() {
+    let at = std::time::UNIX_EPOCH;
+    let mut last = reclaimed(at, at);
+    last.failures = failures_of(&failed_items(9));
+    let json = serde_json::to_value(&last).expect("the reclaim serializes");
+    assert_eq!(
+        json["failures"][0],
+        serde_json::json!({"key": "a", "code": "x::busy"})
+    );
+    assert_eq!(json["failures_more"], 1);
+    let read: Reclaimed = serde_json::from_value(json).expect("the reclaim reads back");
+    assert_eq!(read.failures, last.failures);
 }
 
 #[test]

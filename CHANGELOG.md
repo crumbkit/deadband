@@ -39,6 +39,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A reclaimer that exits 1 and prints a report whose `failures` names at
+  least one item no longer fails as a whole. The daemon uses the report,
+  makes the real run and counts the bytes freed. The log and `deadband
+  status` name each failed item by key and code, such as `1 item failed:
+  triage (mxv::workspace::busy)`, at most three on a line. Before, one
+  workspace that `mxv reclaim` could not measure or stop kept the daemon from
+  reclaiming anything. `deadband status --json` gains `failures` and
+  `failures_more` in `reclaim`. In the library, `reclaim::Report` and
+  `reclaim::Reclaimed` have a `failures` field.
+- A `reclaim_memory` or `reclaim_disk` with no unit, such as `"512"`, now
+  asks a reclaimer for `memory=512B`. Before, it asked for `memory=512`,
+  which `mxv reclaim` refuses, so every reclaim failed.
 - A reclaim that cannot make the state directory, or cannot open or lock
   `reclaim.lock` for a reason other than another daemon holding it, such as a
   lock file that another user owns, still runs, and the daemon log now says so

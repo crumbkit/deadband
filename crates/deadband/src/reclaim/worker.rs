@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use super::{Bytes, Config, Reclaimed, Reclaimer, Report, Resource, ShownAge};
+use super::{Bytes, Config, Failures, Reclaimed, Reclaimer, Report, Resource, ShownAge};
 use crate::daemon::{Log, note};
 use crate::job::reclaimer::{self, Ended};
 
@@ -31,7 +31,7 @@ struct Run {
 /// reclaimer. Each dry run's plan goes to `planned` with its reclaimer
 /// before the real run starts. When `quiet` holds, the last reclaim of
 /// `resource` freed nothing, and a plan to free nothing is not logged
-/// again.
+/// again unless it names an item that failed.
 pub fn reclaim(
     config: &Config,
     resource: Resource,
@@ -55,55 +55,64 @@ pub fn reclaim(
                     ),
                 );
             }
-            record(outcome(reclaimer, &need, None, Some(failed)));
+            record(outcome(reclaimer, &need, None, Err(failed)));
             if dry.abandoned {
                 return freed;
             }
             continue;
         };
-        if plan.freed_bytes == 0 && quiet {
-            record(outcome(reclaimer, &need, Some(0), None));
+        if plan.freed_bytes == 0 && quiet && plan.failures.is_empty() {
+            record(outcome(reclaimer, &need, Some(0), Ok(plan.failures)));
             continue;
         }
         planned(reclaimer, &plan);
         note(
             log,
             format_args!(
-                "the reclaimer {} would free {} for {need}: {}",
+                "the reclaimer {} would free {} for {need}: {}{}",
                 reclaimer.name,
                 Bytes(plan.freed_bytes),
                 if plan.items.is_empty() {
                     "nothing".to_owned()
                 } else {
                     plan.items.join(", ")
-                }
+                },
+                after(&plan.failures)
             ),
         );
         if plan.freed_bytes == 0 {
-            record(outcome(reclaimer, &need, Some(0), None));
+            record(outcome(reclaimer, &need, Some(0), Ok(plan.failures)));
             continue;
         }
         let real = run_once(config, reclaimer, &need, false, log);
-        let reported = real.report.map(|report| report.freed_bytes);
-        match &real.failed {
-            Some(_) if real.logged => {}
-            Some(failed) => note(
+        let (reported, failures) = real
+            .report
+            .map(|report| (report.freed_bytes, report.failures))
+            .unzip();
+        let ended = match real.failed {
+            Some(failed) => Err(failed),
+            None => Ok(failures.unwrap_or_default()),
+        };
+        match &ended {
+            Err(_) if real.logged => {}
+            Err(failed) => note(
                 log,
                 format_args!(
                     "the reclaimer {} failed for {need}: {failed}",
                     reclaimer.name
                 ),
             ),
-            None => note(
+            Ok(failures) => note(
                 log,
                 format_args!(
-                    "the reclaimer {} freed {} for {need}",
+                    "the reclaimer {} freed {} for {need}{}",
                     reclaimer.name,
-                    Bytes(reported.unwrap_or(0))
+                    Bytes(reported.unwrap_or(0)),
+                    after(failures)
                 ),
             ),
         }
-        record(outcome(reclaimer, &need, reported, real.failed));
+        record(outcome(reclaimer, &need, reported, ended));
         freed = freed.saturating_add(reported.unwrap_or(0));
         if real.abandoned || freed >= resource.need_bytes(config) {
             return freed;
@@ -112,8 +121,20 @@ pub fn reclaim(
     freed
 }
 
+/// Returns what a log line says after its claim about the items that
+/// failed, or nothing when none did.
+fn after(failures: &Failures) -> String {
+    if failures.is_empty() {
+        String::new()
+    } else {
+        format!("; {failures}")
+    }
+}
+
 /// Runs `reclaimer` once with `--need need`, and `--dry-run` when `dry`
-/// holds. When it runs past the config's timeout, the log says so at once,
+/// holds. The run fails when the reclaimer exits with a code other than 0,
+/// except that a run which exits with 1 and reports at least one failed
+/// item succeeds, because it reclaimed the other items. When it runs past the config's timeout, the log says so at once,
 /// and the run waits until the reclaimer exits or the config's ceiling
 /// passes. Past the ceiling, the log names the reclaimer and its process
 /// ID, the run fails and the reclaimer is left running; when it exits
@@ -166,6 +187,7 @@ fn run_once(config: &Config, reclaimer: &Reclaimer, need: &str, dry: bool, log: 
             let parsed = Report::parse(&stdout);
             let failed = match (code, &parsed) {
                 (Some(0), Ok(_)) => None,
+                (Some(1), Ok(report)) if !report.failures.is_empty() => None,
                 (Some(0), Err(error)) => Some(format!("its output is not a report: {error}")),
                 (Some(code), _) => Some(format!("it exited with code {code}")),
                 (None, _) => Some("a signal ended it".to_owned()),
@@ -198,19 +220,25 @@ fn run_once(config: &Config, reclaimer: &Reclaimer, need: &str, dry: bool, log: 
     }
 }
 
-/// Returns the record of `reclaimer`'s reclaim for `need` that ends now.
+/// Returns the record of `reclaimer`'s reclaim for `need` that ends now:
+/// `ended` holds the items that failed, or why the whole reclaim failed.
 fn outcome(
     reclaimer: &Reclaimer,
     need: &str,
     freed_bytes: Option<u64>,
-    failed: Option<String>,
+    ended: Result<Failures, String>,
 ) -> Reclaimed {
     let now = SystemTime::now();
+    let (failures, failed) = match ended {
+        Ok(failures) => (failures, None),
+        Err(failed) => (Failures::default(), Some(failed)),
+    };
     Reclaimed {
         at: crumbkit::Age::since(now, now),
         reclaimer: reclaimer.name.clone(),
         need: need.to_owned(),
         freed_bytes,
         failed,
+        failures,
     }
 }
