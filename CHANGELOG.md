@@ -13,10 +13,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `deadband --version` prints deadband's version, such as `deadband 0.5.0`.
   `flightdeck open deadband` needs this command to load deadband, so it
   refuses to load version 0.4.0.
-- A test checks that the new `starmap.toml` lists exactly the environment
-  variables that deadband reads. The new `mxv.toml` runs a checkout's daemon
-  on a socket of its own, which jumpgate can connect another app to, and has
-  tasks for formatting, clippy, the tests and the documentation tests.
+- The new `starmap.toml` lists the environment variables that deadband's own
+  code reads, and a test checks it against the lists in that code. The new
+  `mxv.toml` runs a checkout's daemon on a socket of its own, which jumpgate
+  can connect another app to, and has tasks for formatting, clippy, the tests
+  and the documentation tests.
 - deadband now adopts the rules of crumbkit's standard for the crumbkit
   crates it uses. `crumbkit-standards.toml` lists each rule and its check,
   and the compliance report shows the results.
@@ -32,8 +33,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   permissions (mode 0600), and deadband 0.4.0 and 0.5.0 respect each other's
   locks. When deadband refuses to go on because of a lock file, the error
   code and exit status are the same as before. When another user owns a lock
-  file, the reason now names the path and both users' IDs: `<path> is owned
-  by user <uid>, not user <uid>`.
+  file that deadband can open, the reason now names the path, the file's
+  owner and the user who runs deadband: `<path> is owned by user <uid>, not
+  user <uid>`.
 - deadband now uses crumbkit 0.6.10, and deadband's own adoption map and
   index of crumbkit's standard name that release.
 - In the library, `daemon::serve` now takes the `Bound` value that
@@ -58,19 +60,21 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `reclaim_memory = "512"`, now asks the reclaimer for that number of bytes
   with a `B`, such as `memory=512B`. Previously, the daemon passed
   `memory=512`, which `mxv reclaim` refuses, so every reclaim failed.
-- `deadband status` and every other program that reads a daemon's list of
-  jobs can now read the list of an older daemon even when a job label
-  contains a control character, such as a line feed. Each control character
-  in the label appears as a space. Previously, `deadband status` printed
-  `daemon: not running` and showed no jobs. A daemon still refuses a request
-  whose job label contains a control character, and now also refuses a
-  request that does not give its job as a JSON object.
+- `deadband status`, and every other program that uses this version of the
+  library to read a daemon's list of jobs, can now read the list of an older
+  daemon even when a job label contains a control character, such as a line
+  feed. Each control character in the label appears as a space. Previously,
+  `deadband status` printed `daemon: not running` and showed no jobs. A
+  daemon still refuses a request whose job label contains a control
+  character, and now also refuses a request that does not give its job as a
+  JSON object.
 - When an error keeps the daemon from taking `reclaim.lock`, the daemon now
   logs one line with the path and the error, such as when another user owns
   the lock file or the daemon cannot create the state directory. The reclaim
   still runs without the lock. Previously, the reclaim ran without the lock
-  and the daemon logged nothing. When another daemon holds the lock, the
-  reclaim still waits.
+  and the daemon logged nothing. When another daemon holds the lock, this
+  daemon still skips the reclaim and can try again after `reclaim_after` if
+  memory or disk is still short.
 - If another program replaces the daemon's lock file after the daemon locks
   it but before the daemon starts accepting requests, the daemon now stops
   within about a minute. Previously, the daemon treated the replacement file
