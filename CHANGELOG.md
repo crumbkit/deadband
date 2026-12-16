@@ -33,9 +33,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   permissions (mode 0600), and deadband 0.4.0 and 0.5.0 respect each other's
   locks. When deadband refuses to go on because of a lock file, the error
   code and exit status are the same as before. When another user owns a lock
-  file that deadband can open, the reason now names the path, the file's
-  owner and the user who runs deadband: `<path> is owned by user <uid>, not
-  user <uid>`.
+  file that deadband can open, the reason now reads `<path> is owned by user
+  <owner's uid>, not user <your uid>`, so it also names the user who runs
+  deadband.
 - deadband now uses crumbkit 0.6.10, and deadband's own adoption map and
   index of crumbkit's standard name that release.
 - In the library, `daemon::serve` now takes the `Bound` value that
@@ -49,25 +49,26 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - When a reclaimer exits with code 1 and its report lists items that it could
   not reclaim in `failures`, the daemon now accepts the report, carries out
   the reclaim and counts the bytes freed. Previously, the daemon treated that
-  reclaimer as failed and went on to the next one, so one workspace that
-  `mxv reclaim` could not measure or stop kept `mxv reclaim` from freeing
-  anything. The daemon log and `deadband status` show up to three failed
-  items, each with its key and error code, and count any others, for example
-  `1 item failed: triage (mxv::workspace::busy)`. In `deadband status
-  --json`, `failures` in the daemon's `reclaim` field lists up to eight
-  failed items, and `failures_more` counts any others.
+  reclaimer as failed. When `mxv reclaim` could not measure one workspace,
+  its dry run failed, so the daemon never started the real run and
+  `mxv reclaim` freed nothing. The daemon log and `deadband status` show up
+  to three failed items, each with its key and error code, and count any
+  others, for example `1 item failed: triage (mxv::workspace::busy)`. In
+  `deadband status --json`, `failures` in the daemon's `reclaim` field lists
+  up to eight failed items, and `failures_more` counts any others.
 - A `reclaim_memory` or `reclaim_disk` setting without a unit, such as
   `reclaim_memory = "512"`, now asks the reclaimer for that number of bytes
   with a `B`, such as `memory=512B`. Previously, the daemon passed
-  `memory=512`, which `mxv reclaim` refuses, so every reclaim failed.
+  `memory=512`, which `mxv reclaim` refuses, so `mxv reclaim` failed
+  whenever the daemon asked it for that resource.
 - `deadband status`, and every other program that uses this version of the
   library to read a daemon's list of jobs, can now read the list of an older
   daemon even when a job label contains a control character, such as a line
   feed. Each control character in the label appears as a space. Previously,
-  `deadband status` printed `daemon: not running` and showed no jobs. A
-  daemon still refuses a request whose job label contains a control
-  character, and now also refuses a request that does not give its job as a
-  JSON object.
+  `deadband status` could not read that list, so it showed no jobs and could
+  give a wrong state for the running daemon. A daemon still refuses a request
+  whose job label contains a control character, and now also refuses a
+  request that does not give its job as a JSON object.
 - When an error keeps the daemon from taking `reclaim.lock`, the daemon now
   logs one line with the path and the error, such as when another user owns
   the lock file or the daemon cannot create the state directory. The reclaim
