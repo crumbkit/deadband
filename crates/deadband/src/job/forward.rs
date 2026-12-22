@@ -61,9 +61,7 @@ pub(super) fn run_forwarding(
             .ok()
     });
     wait_for_exit(pid);
-    if let Ok(mut live) = live.lock() {
-        *live = false;
-    }
+    *crate::lock::take(&live) = false;
     if let Some(handle) = handle {
         handle.close();
     }
@@ -78,8 +76,7 @@ pub(super) fn run_forwarding(
 /// when the signals are closed.
 fn forward(mut signals: Signals, pid: Pid, live: &Mutex<bool>) {
     for number in signals.forever() {
-        let Ok(live) = live.lock() else { return };
-        if !*live {
+        if !*crate::lock::take(live) {
             continue;
         }
         if let Some(signal) = Signal::from_named_raw(number) {

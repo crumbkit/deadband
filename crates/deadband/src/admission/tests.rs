@@ -436,7 +436,8 @@ fn admit_stays_in_the_normal_lane_when_there_is_no_priority_file() {
 #[test]
 fn admit_with_an_unreadable_priority_file_says_why_and_waits_in_the_normal_lane() {
     let config = Config::new().unreadable();
-    let error = std::fs::read_to_string(config.priority()).expect_err("a directory is unreadable");
+    let error =
+        crate::files::read_to_string(config.priority()).expect_err("a directory is unreadable");
     let socket = socket_path();
     let (result, lines) = admitted(&socket, &config.environment(), None);
     assert_eq!(result.lane(), Some(Lane::Normal));

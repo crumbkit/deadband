@@ -17,7 +17,7 @@ use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -128,7 +128,7 @@ struct State {
 impl State {
     /// Returns the state of a daemon that starts now and has no job.
     fn new(settings: Settings, reading: Option<Reading>, reserve_lanes: bool) -> Self {
-        let now = Instant::now();
+        let now = crate::clock::now();
         Self {
             queue: Queue::default(),
             reading,
@@ -160,7 +160,7 @@ impl State {
     /// Notes that the reclaim that began did not run, so the rule rests
     /// the resource and the history shows nothing of it.
     fn skip_reclaim(&mut self) {
-        self.watch.skipped(Instant::now());
+        self.watch.skipped(crate::clock::now());
         self.reclaims.finish();
     }
 
@@ -174,7 +174,7 @@ impl State {
         let disk_short = reading
             .and_then(|reading| reading.disk)
             .is_some_and(|disk| disk_critical(&disk));
-        let now = Instant::now();
+        let now = crate::clock::now();
         let resource = self
             .watch
             .observe(&self.settings.reclaim, memory_short, disk_short, now)?;
@@ -187,16 +187,16 @@ impl State {
 /// The state that every thread of the daemon locks.
 type Shared = Arc<Mutex<State>>;
 
-/// Locks `shared`. A thread that panicked while it held the lock left the
-/// queue whole, because every change to it is one call, so the daemon uses it.
+/// Locks `shared` through crates/deadband/src/lock.rs, which says why a
+/// poisoned lock is recovered.
 fn lock(shared: &Shared) -> MutexGuard<'_, State> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
+    crate::lock::take(shared)
 }
 
 /// Writes `line` to `log` after `deadband: `. A log that cannot be written
 /// loses the line.
 pub fn note(log: &Log, line: fmt::Arguments<'_>) {
-    let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut log = crate::lock::take(log);
     let _ = writeln!(log, "deadband: {line}");
 }
 
@@ -322,12 +322,12 @@ fn sample(
         let reserve_lanes = priority_active(settings.priority_file.as_deref());
         let mut state = lock(shared);
         state.reading = reading;
-        state.read_at = Instant::now();
+        state.read_at = crate::clock::now();
         state.stale_noted = false;
         state.reserve_lanes = reserve_lanes;
         state.observe();
         let replies = state.grant();
-        state.write_machine(Instant::now());
+        state.write_machine(crate::clock::now());
         let reclaim = state.reclaim_now().map(|resource| {
             let config = state.settings.reclaim.clone();
             let lock_directory = state.settings.history.clone();
@@ -379,13 +379,13 @@ fn start_reclaim(
             &log,
             &mut |reclaimed| {
                 let mut state = lock(&shared);
-                state.reclaims.ended(&reclaimed, Instant::now());
+                state.reclaims.ended(&reclaimed, crate::clock::now());
                 state.reclaimed = Some(reclaimed);
             },
             &mut |reclaimer, report| lock(&shared).reclaims.planned(reclaimer, report),
         );
         let mut state = lock(&shared);
-        state.watch.ended(freed, Instant::now());
+        state.watch.ended(freed, crate::clock::now());
         state.reclaims.finish();
     });
     if let Err(error) = started {

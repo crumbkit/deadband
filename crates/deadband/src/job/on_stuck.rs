@@ -25,7 +25,7 @@
 //!   it when it stops serving.
 
 use std::io;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crumbkit_process::{
     Cancel, Capture, Input, Outcome, RunError, RunOptions, Scope, Status, StopReason, Zeroizing,
@@ -69,7 +69,7 @@ pub fn run(
         .stderr(Capture::discard())
         .scope(Scope::Group)
         .cancel(cancel)
-        .overdue(Instant::now() + timeout, move |_| on_timeout());
+        .overdue(crate::clock::now() + timeout, move |_| on_timeout());
     let finished =
         crumbkit_process::run(command.command(), &options).map_err(|error| match error {
             RunError::Start(error) | RunError::Run(error) => error,

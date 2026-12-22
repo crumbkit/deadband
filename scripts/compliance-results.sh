@@ -8,7 +8,9 @@
 # The `lane` job's clippy, tests and skill check judge the rules of
 # crumbkit's standard in `lane_rules`, so each takes that job's result.
 # KIT-1 and KIT-3 have no lane check in full, so a review in standards.toml
-# judges them. Each job is also the case `gates/<job>` of standards.toml's
+# judges them. The `lane` job's clippy and tests also judge the rules of the
+# Rust standards in `rust_lane_rules`, which rust-standards.toml binds to
+# them. trew judges BASE-58 from its pin. Each job is also the case `gates/<job>` of standards.toml's
 # suite `gates`, printed after the rules.
 # `success` is `pass`, `failure` is `fail`, and `cancelled` and `skipped`
 # are `not_run` with the code `deadband::lanes::<result>`.
@@ -25,6 +27,10 @@ lanes="lane macos"
 # The rules of crumbkit's standard that the `lane` job checks, in the order
 # printed.
 lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-DUR-1 KIT-DUR-2 KIT-PROC-1 KIT-SKILL-1"
+
+# The rules of the Rust standards that the `lane` job checks, in the order
+# printed, after the rules of crumbkit's standard.
+rust_lane_rules="BASE-5 BASE-21 BASE-50 DUR-4"
 
 refuse() {
   echo "compliance-results: $1" >&2
@@ -78,6 +84,9 @@ add() {
 
 for rule in $lane_rules; do
   add "crumbkit/$rule" lane "$result_lane"
+done
+for rule in $rust_lane_rules; do
+  add "rust-standards/$rule" lane "$result_lane"
 done
 add gates/lane lane "$result_lane"
 add gates/macos macos "$result_macos"

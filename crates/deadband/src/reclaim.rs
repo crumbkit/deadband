@@ -186,7 +186,7 @@ impl Config {
     ///
     /// Returns, in one line, why the file could not be read or parsed.
     pub fn load(path: &Path) -> Result<Self, String> {
-        match std::fs::read_to_string(path) {
+        match crate::files::read_to_string(path) {
             Ok(text) => Self::parse(&text),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.to_string()),
@@ -309,7 +309,7 @@ fn ended_at<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Age, D::Error>
         .parse::<jiff::Timestamp>()
         .and_then(SystemTime::try_from)
         .map_err(serde::de::Error::custom)?;
-    Ok(Age::since(at, SystemTime::now()))
+    Ok(Age::since(at, crate::clock::wall()))
 }
 
 /// A number of bytes, which prints in whole MiB below 1 GiB and in whole

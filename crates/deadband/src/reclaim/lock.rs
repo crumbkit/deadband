@@ -3,7 +3,6 @@
 
 use std::error::Error as _;
 use std::path::Path;
-use std::time::Instant;
 
 use crumbkit_durable::{LockError, PathLock};
 
@@ -73,7 +72,7 @@ fn try_take(directory: Option<&Path>) -> Taken {
         };
     }
     // A deadline that has passed tries the lock once.
-    match PathLock::acquire(&directory.join(LOCK_FILE), Instant::now()) {
+    match PathLock::acquire(&directory.join(LOCK_FILE), crate::clock::now()) {
         Ok(lock) => Taken::Held(lock),
         Err(LockError::Busy { .. }) => Taken::Busy,
         Err(error) => Taken::Unlocked {

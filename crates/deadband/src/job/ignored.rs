@@ -13,7 +13,7 @@ use std::ffi::c_int;
 /// ignored, in their order.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn not_ignored(signals: &[c_int]) -> Vec<c_int> {
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let status = crate::files::read_to_string("/proc/self/status").unwrap_or_default();
     let mask = ignored_mask(&status).unwrap_or(0);
     signals
         .iter()

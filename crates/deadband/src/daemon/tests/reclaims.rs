@@ -1,6 +1,6 @@
 //! Tests of the reclaim history that the timeline carries.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::super::reclaims::{MAX_RUNS, REMEMBER, Reclaims, command_label};
 use super::timeline::timeline_until;
@@ -33,7 +33,7 @@ fn config() -> Config {
 /// Returns the outcome of a reclaimer's run that freed `freed` or failed.
 fn outcome(freed: Option<u64>, failed: Option<&str>) -> Reclaimed {
     Reclaimed {
-        at: crumbkit::Age::since(std::time::SystemTime::now(), std::time::SystemTime::now()),
+        at: crumbkit::Age::since(crate::clock::wall(), crate::clock::wall()),
         reclaimer: "any".to_owned(),
         need: "memory=4G".to_owned(),
         freed_bytes: freed,
@@ -66,13 +66,13 @@ fn a_reclaimer_is_labelled_by_its_program_and_its_plain_subcommand_words() {
 #[test]
 fn nothing_is_shown_before_a_reclaim_begins() {
     let history = Reclaims::default();
-    assert_eq!(history.rows(&config(), Instant::now()), Vec::new());
+    assert_eq!(history.rows(&config(), crate::clock::now()), Vec::new());
     assert_eq!(history.plan(), None);
 }
 
 #[test]
 fn a_reclaim_that_runs_shows_its_first_reclaimer_as_running_since_the_start() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     history.begin("memory=4G".to_owned(), start);
     let rows = history.rows(&config(), start + secs(38));
@@ -87,7 +87,7 @@ fn a_reclaim_that_runs_shows_its_first_reclaimer_as_running_since_the_start() {
 
 #[test]
 fn each_outcome_ends_the_run_of_the_reclaimer_in_turn_and_starts_the_next() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     history.begin("memory=4G".to_owned(), start);
     history.ended(
@@ -118,7 +118,7 @@ fn each_outcome_ends_the_run_of_the_reclaimer_in_turn_and_starts_the_next() {
 
 #[test]
 fn runs_older_than_ten_minutes_leave_the_rows() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     history.begin("memory=4G".to_owned(), start);
     history.ended(&outcome(Some(1), None), start + secs(1));
@@ -139,7 +139,7 @@ fn runs_older_than_ten_minutes_leave_the_rows() {
 
 #[test]
 fn the_history_keeps_the_newest_64_runs_and_drops_expired_ones_as_it_records() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     for round in 0..(MAX_RUNS + 6) {
         history.begin("memory=4G".to_owned(), start);
@@ -156,7 +156,7 @@ fn the_history_keeps_the_newest_64_runs_and_drops_expired_ones_as_it_records() {
 
 #[test]
 fn a_dry_run_plan_shows_while_the_reclaim_runs_and_ends_with_its_reclaimer() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     let report = Report {
         freed_bytes: 5 << 30,
@@ -194,7 +194,7 @@ fn a_dry_run_plan_shows_while_the_reclaim_runs_and_ends_with_its_reclaimer() {
 #[test]
 fn a_plan_names_at_most_eight_items_on_each_side_and_counts_the_rest() {
     let mut history = Reclaims::default();
-    history.begin("memory=4G".to_owned(), Instant::now());
+    history.begin("memory=4G".to_owned(), crate::clock::now());
     let report = Report {
         freed_bytes: 1,
         items: (0..11).map(|each| format!("stop-{each}")).collect(),
@@ -213,7 +213,7 @@ fn a_plan_names_at_most_eight_items_on_each_side_and_counts_the_rest() {
 
 #[test]
 fn a_reclaim_that_never_ran_leaves_no_run() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut history = Reclaims::default();
     history.begin("memory=4G".to_owned(), start);
     history.finish();
@@ -304,10 +304,10 @@ fn a_reclaimer_past_its_ceiling_stops_blocking_reclaims_and_is_left_running() {
     ));
     assert!(left.alive(0), "deadband never ends a reclaimer");
     let log: crate::daemon::Log = std::sync::Arc::new(std::sync::Mutex::new(std::io::sink()));
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     while ReclaimLock::take(Some(&state), &log).is_none() {
         assert!(
-            begun.elapsed() < Duration::from_secs(10),
+            crate::clock::since(begun) < Duration::from_secs(10),
             "the lock stays held"
         );
         std::thread::yield_now();

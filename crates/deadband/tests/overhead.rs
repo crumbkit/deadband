@@ -53,6 +53,10 @@ const SPACING: Duration = Duration::from_secs(5);
 
 #[test]
 #[ignore = "the overhead job of the CI workflow runs the benchmark on a release build"]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "BASE-5: the benchmark prints each attempt and verdict to the test output"
+)]
 fn the_release_daemon_stays_inside_its_overhead_limits_on_a_quiet_machine() {
     let scratch = Scratch::new();
     let daemon = Daemon::start(&scratch);

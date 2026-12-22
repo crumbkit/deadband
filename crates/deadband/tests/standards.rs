@@ -2,7 +2,9 @@
 //! standard for each crumbkit crate deadband uses, that
 //! scripts/compliance-results.sh gives each rule that the `lane` job checks
 //! that job's result, and that it gives each case of the suite `gates` the
-//! result of the case's own job, which runs in every run that reports.
+//! result of the case's own job, which runs in every run that reports. It
+//! also holds the check of BASE-21, that no production `.rs` file is longer
+//! than 1,000 lines.
 
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
@@ -27,6 +29,22 @@ const LANE_RULES: [&str; 9] = [
     "KIT-SKILL-1",
 ];
 
+/// The rules of the Rust standards that the `lane` job's clippy and tests
+/// judge, in the order the script prints them, after [`LANE_RULES`].
+/// rust-standards.toml binds each of them, and BASE-58, whose pin trew
+/// judges.
+const RUST_LANE_RULES: [&str; 4] = ["BASE-5", "BASE-21", "BASE-50", "DUR-4"];
+
+/// The id of each rule that the script gives the `lane` job's result, in the
+/// order it prints them.
+fn lane_ids() -> Vec<String> {
+    let kit = LANE_RULES.iter().map(|rule| format!("crumbkit/{rule}"));
+    let rust = RUST_LANE_RULES
+        .iter()
+        .map(|rule| format!("rust-standards/{rule}"));
+    kit.chain(rust).collect()
+}
+
 /// The cases of the suite `gates`, in the order the script prints them. Each
 /// is the job of ci.yml with that name, and the ruleset of main requires both.
 const GATES: [&str; 2] = ["lane", "macos"];
@@ -46,6 +64,10 @@ fn root() -> PathBuf {
 }
 
 /// Returns the table that the file `name` at the repository root holds.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn table(name: &str) -> toml::Table {
     let text = std::fs::read_to_string(root().join(name))
         .unwrap_or_else(|error| panic!("{name} is at the repository root: {error}"));
@@ -323,6 +345,10 @@ fn locked_crumbkit_vcs_info(version: &str) -> PathBuf {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn crumbkit_standards_toml_names_the_commit_that_the_locked_crumbkit_was_packaged_from() {
     let map = table("crumbkit-standards.toml");
     let standards = map
@@ -462,6 +488,10 @@ fn each_crumbkit_rule_takes_the_lane_jobs_result_or_a_review_and_never_both() {
 
 /// Returns the lines of the job `name` in .github/workflows/ci.yml, from its
 /// key to the next line that is indented as little as the key.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn ci_job(name: &str) -> String {
     let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml"))
         .expect("ci.yml is in the repository");
@@ -553,9 +583,8 @@ fn entries(document: &serde_json::Value) -> Vec<serde_json::Value> {
 /// Returns the ids of the crumbkit rules that the `lane` job checks and of
 /// the cases of the suite `gates`, in the order the script prints them.
 fn printed_ids() -> Vec<String> {
-    let rules = LANE_RULES.iter().map(|rule| format!("crumbkit/{rule}"));
     let cases = GATES.iter().map(|case| format!("gates/{case}"));
-    rules.chain(cases).collect()
+    lane_ids().into_iter().chain(cases).collect()
 }
 
 /// Returns the entry of `document` whose id is `id`.
@@ -588,8 +617,8 @@ fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
             "success"
         };
         let document = results(&[&format!("lane={result}"), &format!("macos={other}")]);
-        for rule in LANE_RULES {
-            let entry = entry(&document, &format!("crumbkit/{rule}"));
+        for id in lane_ids() {
+            let entry = entry(&document, &id);
             assert_eq!(entry["result"], expected, "{entry}");
         }
     }
@@ -599,8 +628,8 @@ fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
 fn the_script_marks_each_rule_not_run_when_the_lane_job_did_not_finish() {
     for result in ["skipped", "cancelled"] {
         let document = results(&[&format!("lane={result}"), "macos=success"]);
-        for rule in LANE_RULES {
-            let entry = entry(&document, &format!("crumbkit/{rule}"));
+        for id in lane_ids() {
+            let entry = entry(&document, &id);
             assert_eq!(entry["result"], "not_run", "{entry}");
             assert_eq!(
                 entry["code"],
@@ -696,6 +725,10 @@ fn job_lines<'a>(text: &'a str, job: &str) -> Vec<&'a str> {
 }
 
 /// Returns the text of .github/workflows/ci.yml.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn ci() -> String {
     std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("ci.yml is readable")
 }
@@ -782,4 +815,73 @@ fn deadband_refuses_an_unknown_flag_beside_version_with_a_usage_failure() {
     let output = deadband(&["--versions"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
+fn rust_standards_toml_binds_each_lane_checked_rule_and_base_58_and_no_other() {
+    let map = table("rust-standards.toml");
+    let bound: BTreeSet<String> = tables(&map, "binding")
+        .into_iter()
+        .map(|binding| string(binding, "rule").to_owned())
+        .collect();
+    let expected: BTreeSet<String> = RUST_LANE_RULES
+        .iter()
+        .chain(&["BASE-58"])
+        .map(|rule| (*rule).to_owned())
+        .collect();
+    assert_eq!(bound, expected);
+}
+
+/// The most lines a production `.rs` file may have (BASE-21).
+const MAX_LINES: usize = 1_000;
+
+/// Appends to `found` each production `.rs` file under `directory` with its
+/// count of lines. A file named `tests.rs` and the directories `tests`,
+/// `benches` and `target` hold no production code, so they are skipped.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads the repository's source files"
+)]
+fn production_files(directory: &Path, found: &mut Vec<(PathBuf, usize)>) {
+    let entries = std::fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("{} lists: {error}", directory.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("{} lists: {error}", directory.display()))
+            .path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if path.is_dir() {
+            if !matches!(name, "tests" | "benches" | "target") {
+                production_files(&path, found);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") && name != "tests.rs"
+        {
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{} reads: {error}", path.display()));
+            found.push((path, text.lines().count()));
+        }
+    }
+}
+
+#[test]
+fn no_production_rs_file_is_longer_than_1000_lines() {
+    let mut found = Vec::new();
+    production_files(&root().join("crates"), &mut found);
+    assert!(
+        found
+            .iter()
+            .any(|(path, _)| path.ends_with("crates/deadband/src/lib.rs")),
+        "the walk finds the library's root: {found:?}"
+    );
+    let over: Vec<&(PathBuf, usize)> = found
+        .iter()
+        .filter(|(_, lines)| *lines > MAX_LINES)
+        .collect();
+    assert!(
+        over.is_empty(),
+        "split each file over {MAX_LINES} lines by responsibility (BASE-21): {over:?}"
+    );
 }

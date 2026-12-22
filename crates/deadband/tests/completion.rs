@@ -67,6 +67,10 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn completion_install_writes_fish_completion_naming_deadband_under_the_config_directory() {
     let home = Home::new("install");
 

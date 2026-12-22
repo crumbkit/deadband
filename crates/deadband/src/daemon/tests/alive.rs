@@ -10,9 +10,9 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::super::alive::{Ending, LOG_LIMIT, age, standard_error_as, trim};
 use super::super::{Log, Settings, Shared, bind, lock, serve};
@@ -343,7 +343,7 @@ impl Write for Lines {
             let held = self
                 .queue
                 .as_ref()
-                .is_some_and(|queue| queue.try_lock().is_err());
+                .is_some_and(|queue| crate::lock::is_held(queue));
             let _ = self
                 .sent
                 .send((String::from_utf8_lossy(&line).into_owned(), held));
@@ -359,9 +359,9 @@ impl Write for Lines {
 /// Waits for the first line of `lines` that contains `text`, and returns
 /// whether the queue lock was held when it was written.
 fn line_with(lines: &Receiver<(String, bool)>, text: &str) -> bool {
-    let until = Instant::now() + REPLY_WITHIN;
+    let until = crate::clock::now() + REPLY_WITHIN;
     loop {
-        let left = until.saturating_duration_since(Instant::now());
+        let left = until.saturating_duration_since(crate::clock::now());
         let (line, held) = lines
             .recv_timeout(left)
             .unwrap_or_else(|_| panic!("the log says {text:?}"));
@@ -386,17 +386,16 @@ struct Gate(Arc<(Mutex<GateState>, Condvar)>);
 impl Gate {
     fn set(&self, closed: bool) {
         let (state, changed) = &*self.0;
-        state.lock().unwrap_or_else(PoisonError::into_inner).closed = closed;
+        crate::lock::take(state).closed = closed;
         changed.notify_all();
     }
 
     /// Reports whether a write waits at the closed gate within `within`.
     fn holds_a_write(&self, within: Duration) -> bool {
         let (state, changed) = &*self.0;
-        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let (state, _) = changed
-            .wait_timeout_while(state, within, |state| state.waiting == 0)
-            .unwrap_or_else(PoisonError::into_inner);
+        let state = crate::lock::take(state);
+        let state =
+            crate::lock::wait_timeout_while(changed, state, within, |state| state.waiting == 0);
         state.waiting > 0
     }
 }
@@ -407,11 +406,11 @@ struct Gated(Gate);
 impl Write for Gated {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let (state, changed) = &*self.0.0;
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = crate::lock::take(state);
         state.waiting += 1;
         changed.notify_all();
         while state.closed {
-            state = changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            state = crate::lock::wait(changed, state);
         }
         state.waiting -= 1;
         Ok(buf.len())
@@ -453,7 +452,7 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
         state.settings.sample_every = SAMPLE_EVERY;
         state.settings.machine_every = Duration::ZERO;
         state.recorder = Some(recorder);
-        state.write_machine(Instant::now());
+        state.write_machine(crate::clock::now());
     }
     let path = socket_path();
     let listener = UnixListener::bind(&*path).expect("the test socket binds");
@@ -517,8 +516,10 @@ fn a_standard_error_file_at_the_limit_is_left_alone() {
     let _ends = serving_logged(&path, Dial::new(Pressure::Normal), None, log, Some(file));
     let _ = jobs(&path);
     // Two alive checks pass in this time, at 60 samples of 10 ms each.
-    let quiet = Instant::now() + Duration::from_millis(1500);
-    while let Ok((line, _)) = lines.recv_timeout(quiet.saturating_duration_since(Instant::now())) {
+    let quiet = crate::clock::now() + Duration::from_millis(1500);
+    while let Ok((line, _)) =
+        lines.recv_timeout(quiet.saturating_duration_since(crate::clock::now()))
+    {
         assert!(!line.contains("emptied"), "{line}");
     }
     assert_eq!(other.metadata().expect("the file reads").len(), LOG_LIMIT);

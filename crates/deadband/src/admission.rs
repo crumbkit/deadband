@@ -175,7 +175,7 @@ fn lane_of(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Lane {
     let Some(file) = environment.priority_file() else {
         return Lane::Normal;
     };
-    let words = match std::fs::read_to_string(&file) {
+    let words = match crate::files::read_to_string(&file) {
         Ok(words) => words,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Lane::Normal,
         Err(error) => {

@@ -3,7 +3,6 @@
 //! cover the need.
 
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use super::{Bytes, Config, Failures, Reclaimed, Reclaimer, Report, Resource, ShownAge};
 use crate::daemon::{Log, note};
@@ -228,7 +227,7 @@ fn outcome(
     freed_bytes: Option<u64>,
     ended: Result<Failures, String>,
 ) -> Reclaimed {
-    let now = SystemTime::now();
+    let now = crate::clock::wall();
     let (failures, failed) = match ended {
         Ok(failures) => (failures, None),
         Err(failed) => (Failures::default(), Some(failed)),

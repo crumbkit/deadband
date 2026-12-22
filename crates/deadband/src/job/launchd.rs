@@ -145,7 +145,7 @@ impl Launchd for System {
     }
 
     fn now(&self) -> Instant {
-        Instant::now()
+        crate::clock::now()
     }
 }
 

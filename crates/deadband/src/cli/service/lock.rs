@@ -60,7 +60,7 @@ pub(super) fn hold(
         (pause.borrow_mut())();
         false
     };
-    match PathLock::acquire_unless(&path, Instant::now() + LOCK_WITHIN, &give_up) {
+    match PathLock::acquire_unless(&path, crate::clock::now() + LOCK_WITHIN, &give_up) {
         Ok(lock) => Ok(ServiceLock { _lock: lock }),
         Err(LockError::Busy { .. }) => Err(ServiceFailed::Locked { path }),
         Err(LockError::Io { source, .. }) => Err(ServiceFailed::Lock {

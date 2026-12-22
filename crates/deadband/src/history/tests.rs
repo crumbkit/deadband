@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -27,13 +27,13 @@ static HANDLED: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
 /// Counts one line that the writer of `directory` has handled, whether it
 /// wrote the line or lost it.
 pub(crate) fn count_handled(directory: &Path) {
-    let mut handled = HANDLED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut handled = crate::lock::take(&HANDLED);
     *handled.entry(directory.to_owned()).or_default() += 1;
 }
 
 /// Returns how many lines the writer of `directory` has handled.
 pub(crate) fn handled(directory: &Path) -> u64 {
-    let handled = HANDLED.lock().unwrap_or_else(PoisonError::into_inner);
+    let handled = crate::lock::take(&HANDLED);
     handled.get(directory).copied().unwrap_or_default()
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn write_file(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> std:
 
 /// Reads the lines of the history file at `path`, each as JSON.
 pub(crate) fn lines_of(path: &Path) -> Vec<Value> {
-    std::fs::read_to_string(path)
+    crate::files::read_to_string(path)
         .unwrap_or_default()
         .lines()
         .map(|line| serde_json::from_str(line).expect("each line is JSON"))
@@ -106,7 +106,7 @@ pub(super) fn writer(directory: &Path, limit: u64) -> (Writer, Arc<Mutex<Vec<u8>
 
 /// Returns the lines that `log` holds.
 fn logged(log: &Mutex<Vec<u8>>) -> Vec<String> {
-    let text = String::from_utf8(log.lock().expect("locks").clone()).expect("UTF-8");
+    let text = String::from_utf8(crate::lock::take(log).clone()).expect("UTF-8");
     text.lines().map(str::to_owned).collect()
 }
 
@@ -777,7 +777,7 @@ fn opening_a_file_with_a_torn_last_line_adds_a_newline_so_later_lines_stay_whole
     write_file(&file, "{\"torn\":").expect("the file writes");
     let (mut writer, _) = writer(scratch.path(), 1024 * 1024);
     writer.append(&machine(1));
-    let text = std::fs::read_to_string(&file).expect("the file reads");
+    let text = crate::files::read_to_string(&file).expect("the file reads");
     let mut lines = text.lines();
     assert_eq!(lines.next(), Some("{\"torn\":"));
     let whole: Value = serde_json::from_str(lines.next().expect("a second line")).expect("JSON");
@@ -791,7 +791,7 @@ fn opening_a_file_whose_last_line_is_whole_adds_nothing() {
     write_file(&file, "{\"whole\":1}\n").expect("the file writes");
     let (mut writer, _) = writer(scratch.path(), 1024 * 1024);
     writer.append(&machine(1));
-    let text = std::fs::read_to_string(&file).expect("the file reads");
+    let text = crate::files::read_to_string(&file).expect("the file reads");
     assert_eq!(text.lines().count(), 2, "{text}");
     assert!(!text.contains("\n\n"), "{text}");
 }

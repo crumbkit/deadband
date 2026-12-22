@@ -6,7 +6,9 @@
 # std::fs::hard_link is the one KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
 # owning module, which suppresses the lint with #[expect] and a reason
 # (BASE-5). The environment, process, priority and entry-point effects have
-# owning modules now, and their reasons name them. The DUR-1 entries have no
+# owning modules, and their reasons name them. crates/deadband/src/clock.rs
+# owns the clock and crates/deadband/src/files.rs owns reading files.
+# crates/deadband/src/lock.rs takes every std::sync lock (BASE-50). The DUR-1 entries have no
 # atomic writer in deadband: crumbkit-durable writes the launchd plist, and
 # crates/deadband/src/history/writer.rs appends to the job history under the
 # DUR-1 exception in rust-standards.toml, which its #[expect] reasons say.
@@ -33,6 +35,49 @@ disallowed-methods = [
     { path = "std::env::remove_var", reason = "build a snapshot in the test instead" },
     { path = "std::env::current_dir", reason = "read the directory from the snapshot" },
     { path = "std::env::set_current_dir", reason = "pass the directory to the operation instead" },
+    # BASE-5: the clock, which crates/deadband/src/clock.rs owns
+    { path = "std::time::Instant::now", reason = "read the time through crates/deadband/src/clock.rs" },
+    { path = "std::time::Instant::elapsed", reason = "read the time through crates/deadband/src/clock.rs" },
+    { path = "std::time::SystemTime::now", reason = "read the time through crates/deadband/src/clock.rs" },
+    { path = "std::time::SystemTime::elapsed", reason = "read the time through crates/deadband/src/clock.rs" },
+    { path = "tokio::time::Instant::now", reason = "read the time through crates/deadband/src/clock.rs", allow-invalid = true },
+    # BASE-5: reading the file system, which crates/deadband/src/files.rs owns
+    { path = "std::fs::read", reason = "read files through crates/deadband/src/files.rs" },
+    { path = "std::fs::read_to_string", reason = "read files through crates/deadband/src/files.rs" },
+    { path = "std::fs::read_dir", reason = "read directories through crates/deadband/src/files.rs" },
+    { path = "std::fs::File::open", reason = "open files through crates/deadband/src/files.rs" },
+    { path = "std::fs::File::options", reason = "open files through crates/deadband/src/files.rs" },
+    { path = "tokio::fs::read", reason = "read files through crates/deadband/src/files.rs", allow-invalid = true },
+    { path = "tokio::fs::read_to_string", reason = "read files through crates/deadband/src/files.rs", allow-invalid = true },
+    { path = "tokio::fs::read_dir", reason = "read directories through crates/deadband/src/files.rs", allow-invalid = true },
+    { path = "tokio::fs::write", reason = "write files through crumbkit_durable::write_atomically", allow-invalid = true },
+    { path = "tokio::fs::File::open", reason = "open files through crates/deadband/src/files.rs", allow-invalid = true },
+    { path = "tokio::fs::File::create", reason = "write files through crumbkit_durable::write_atomically", allow-invalid = true },
+    { path = "tokio::fs::OpenOptions::new", reason = "write files through crumbkit_durable::write_atomically", allow-invalid = true },
+    # BASE-5: the network. deadband opens no TCP connection.
+    { path = "std::net::TcpStream::connect", reason = "deadband opens no TCP connection; one needs an owning module first" },
+    { path = "std::net::TcpStream::connect_timeout", reason = "deadband opens no TCP connection; one needs an owning module first" },
+    { path = "tokio::net::TcpStream::connect", reason = "deadband opens no TCP connection; one needs an owning module first", allow-invalid = true },
+    # BASE-50
+    { path = "std::sync::Mutex::lock", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Mutex::try_lock", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Mutex::into_inner", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Mutex::get_mut", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Mutex::clear_poison", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::read", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::write", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::try_read", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::try_write", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::into_inner", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::get_mut", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::RwLock::clear_poison", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Condvar::wait", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Condvar::wait_while", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::Condvar::wait_timeout_while", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::PoisonError::into_inner", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::PoisonError::get_ref", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
+    { path = "std::sync::PoisonError::get_mut", reason = "crates/deadband/src/lock.rs takes, waits on and recovers every std::sync lock, so the decision about poisoning has one home" },
     # BASE-7
     { path = "std::process::exit", reason = "return the exit code from main so destructors run" },
     # BASE-11
@@ -81,6 +126,12 @@ disallowed-types = [
     { path = "std::process::Child", reason = "let the process module hold the child, which owns its deadline and cleanup" },
 ]
 
-# BASE-7: deadband has no error crate yet. The change that adds one lists its
-# untyped-error macros here.
-disallowed-macros = []
+# BASE-5: the print macros. BASE-7: deadband has no error crate yet. The
+# change that adds one lists its untyped-error macros here.
+disallowed-macros = [
+    # BASE-5: the standard streams, which crumbkit's output owns
+    { path = "std::println", reason = "write through crumbkit's output" },
+    { path = "std::eprintln", reason = "write through crumbkit's output" },
+    { path = "std::print", reason = "write through crumbkit's output" },
+    { path = "std::eprint", reason = "write through crumbkit's output" },
+]

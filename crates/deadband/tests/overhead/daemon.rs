@@ -1,6 +1,11 @@
 //! Starts the daemon that the benchmark measures, on its own socket with
 //! its own configuration and state directories, and stops it.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "BASE-50: the benchmark keeps the daemon's log behind a lock, which crates/deadband/src/lock.rs cannot lend to a test crate"
+)]
+
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 #[expect(

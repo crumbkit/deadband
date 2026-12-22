@@ -46,7 +46,7 @@ pub(super) fn connection(shared: &Shared, stream: UnixStream) {
             // The write has its timeout and happens after the lock is
             // released, so a client that does not read holds up no job. The
             // fit also runs after the lock is released.
-            let timeline = lock(shared).timeline(Instant::now());
+            let timeline = lock(shared).timeline(crate::clock::now());
             let _ = write_line(&mut &stream, &Reply::Timeline(timeline.fit()));
         }
         Ok(Some(Request::Seat { job, threads, ran })) => {
@@ -98,7 +98,7 @@ pub(super) fn ask(
 ) {
     let stream = Arc::new(stream);
     let arrival = arrive(shared, &mut job, None);
-    let queued = Instant::now();
+    let queued = crate::clock::now();
     let (id, replies) = {
         let mut state = lock(shared);
         let (lane, beats) = (job.lane, job.beats);
@@ -145,7 +145,7 @@ pub(super) fn seat(
     ran: Ago,
 ) {
     let arrival = arrive(shared, &mut job, Some(ran));
-    let now = Instant::now();
+    let now = crate::clock::now();
     let at = now.checked_sub(ran.duration()).unwrap_or(now);
     let id = lock(shared).seat(job, stream, threads, at, arrival);
     finish(shared, reader, id);

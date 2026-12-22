@@ -1,6 +1,11 @@
 //! Takes the attempts of each measure: the control before and after, the
 //! load, and the samples.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the benchmark reads the clock to time the daemon and its control"
+)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;

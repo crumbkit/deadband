@@ -4,7 +4,6 @@ use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use super::super::reply::deliver;
 use super::super::timeline::{MAX_ENDED, MAX_ROWS};
@@ -28,13 +27,13 @@ pub(super) fn timeline(path: &Path) -> Timeline {
 /// job on the thread of that job's connection, and each request is an
 /// observable round trip.
 pub(super) fn timeline_until(path: &Path, done: impl Fn(&Timeline) -> bool) -> Timeline {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     loop {
         let timeline = timeline(path);
         if done(&timeline) {
             return timeline;
         }
-        assert!(begun.elapsed() < REPLY_WITHIN, "{timeline:?}");
+        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{timeline:?}");
     }
 }
 
@@ -274,7 +273,7 @@ fn push(state: &mut State, label: &str, gone: bool) -> (JobId, Option<UnixStream
         Waiter {
             job: job(label),
             stream: ours.into(),
-            queued: Instant::now(),
+            queued: crate::clock::now(),
             arrival: None,
             ahead: 0,
         },
@@ -288,7 +287,7 @@ fn a_job_that_cannot_take_its_grant_has_left() {
     let shared = shared(1);
     push(&mut lock(&shared), "a", true);
     grant(&shared);
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = lock(&shared).timeline(crate::clock::now());
     assert!(
         matches!(row(&timeline, "a").state, JobState::Left { .. }),
         "{timeline:?}"
@@ -300,7 +299,7 @@ fn a_job_that_takes_its_grant_runs() {
     let shared = shared(1);
     let (_id, _client) = push(&mut lock(&shared), "a", false);
     grant(&shared);
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = lock(&shared).timeline(crate::clock::now());
     assert!(
         matches!(row(&timeline, "a").state, JobState::Running { .. }),
         "{timeline:?}"
@@ -313,7 +312,7 @@ fn a_job_is_recorded_once_when_its_connection_ends_after_a_failed_grant() {
     let (id, _) = push(&mut lock(&shared), "a", true);
     grant(&shared);
     lock(&shared).record(id, Some(Exit::Lost), None);
-    assert_eq!(lock(&shared).timeline(Instant::now()).jobs.len(), 1);
+    assert_eq!(lock(&shared).timeline(crate::clock::now()).jobs.len(), 1);
 }
 
 /// Ends one job labelled `label` on `shared`.
@@ -330,7 +329,7 @@ fn the_sixty_fifth_ended_job_evicts_the_oldest() {
     for n in 0..=MAX_ENDED {
         end_one(&shared, &n.to_string());
     }
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = lock(&shared).timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), MAX_ENDED);
     assert_eq!(labels(&timeline).first(), Some(&"64"));
     assert_eq!(labels(&timeline).last(), Some(&"1"));
@@ -342,7 +341,7 @@ fn sixty_four_ended_jobs_are_all_kept() {
     for n in 0..MAX_ENDED {
         end_one(&shared, &n.to_string());
     }
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = lock(&shared).timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), MAX_ENDED);
     assert_eq!(labels(&timeline).last(), Some(&"0"));
 }
@@ -353,7 +352,7 @@ fn the_reply_stops_at_its_row_limit_and_counts_the_rest() {
     let clients: Vec<_> = (0..=MAX_ROWS)
         .map(|n| push(&mut state, &n.to_string(), false))
         .collect();
-    let timeline = state.timeline(Instant::now());
+    let timeline = state.timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), MAX_ROWS);
     assert_eq!(timeline.hidden, 1);
     drop(clients);
@@ -365,7 +364,7 @@ fn a_reply_at_its_row_limit_hides_nothing() {
     let clients: Vec<_> = (0..MAX_ROWS)
         .map(|n| push(&mut state, &n.to_string(), false))
         .collect();
-    let timeline = state.timeline(Instant::now());
+    let timeline = state.timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), MAX_ROWS);
     assert_eq!(timeline.hidden, 0);
     drop(clients);

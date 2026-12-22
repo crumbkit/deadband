@@ -72,7 +72,7 @@ pub(super) fn age(shared: &Shared, stopped: &Receiver<()>, log: &Log, ending: En
     while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
         let mut state = lock(shared);
         let mut replies = Replies::default();
-        let stale = state.stale(Instant::now());
+        let stale = state.stale(crate::clock::now());
         let first_stale = stale && !state.stale_noted;
         if stale {
             state.stale_noted = true;

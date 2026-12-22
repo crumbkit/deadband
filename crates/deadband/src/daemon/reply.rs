@@ -21,7 +21,6 @@
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Instant;
 
 use super::{Shared, State, lock};
 use crate::admit::JobId;
@@ -36,7 +35,7 @@ impl State {
         let limits = self.limits();
         let mut replies = Replies::default();
         loop {
-            let now = Instant::now();
+            let now = crate::clock::now();
             let reading = self.fresh_reading(now).copied();
             let started = self.queue.admit(reading.as_ref(), &limits, now);
             if started.is_empty() {

@@ -236,7 +236,7 @@ impl<P: Probe> Watcher<P> {
         }
         let (readings, failure) = self.read_trees(&roots);
         self.note_trees(failure.as_ref());
-        let now = Instant::now();
+        let now = crate::clock::now();
         let (noticed, any_stuck) = {
             let mut state = lock(&self.shared);
             state.stuck.unreadable = failure.is_some();

@@ -848,7 +848,10 @@ deadband service uninstall
 
 Uninstall asks before it acts; `--yes` skips the question, and `--no-input`
 without `--yes` refuses. It deletes the plist only after launchd has
-unloaded the agent, or when launchd had not loaded it. On other platforms
+unloaded the agent, or when launchd had not loaded it. A file at the
+plist's path that is not an XML property list is not deadband's, so
+uninstall refuses it with `deadband::service::plist_unreadable`, keeps it
+and changes nothing else. On other platforms
 both commands exit with `deadband::service::unsupported`.
 
 Stopping the daemon does not stop any job. Each running `deadband run`

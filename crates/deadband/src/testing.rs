@@ -88,7 +88,7 @@ impl FakeLaunchd {
     /// Returns the calls that changed something: every call but `print`
     /// and `pause`.
     pub(crate) fn changes(&self) -> Vec<String> {
-        let calls = self.calls.lock().expect("the calls lock");
+        let calls = crate::lock::take(&self.calls);
         calls
             .iter()
             .filter(|call| !call.starts_with("print") && call.as_str() != "pause")
@@ -98,20 +98,17 @@ impl FakeLaunchd {
 
     /// Moves the clock forward by `by`, as a slow call does.
     pub(crate) fn advance(&self, by: Duration) {
-        *self.elapsed.lock().expect("the clock lock") += by;
+        *crate::lock::take(&self.elapsed) += by;
     }
 
     /// Returns how far the clock has moved.
     pub(crate) fn elapsed(&self) -> Duration {
-        *self.elapsed.lock().expect("the clock lock")
+        *crate::lock::take(&self.elapsed)
     }
 
     fn call(&self, line: String) -> Result<(), crate::job::launchd::Failed> {
         let word = line.split(' ').next().unwrap_or_default().to_owned();
-        self.calls
-            .lock()
-            .expect("the calls lock")
-            .push(line.clone());
+        crate::lock::take(&self.calls).push(line.clone());
         if self.fail == Some(word.as_str()) {
             return Err(crate::job::launchd::Failed {
                 command: format!("launchctl {line}"),
@@ -133,49 +130,43 @@ impl crate::job::launchd::Launchd for FakeLaunchd {
     fn is_loaded(&self, target: &str) -> Result<bool, crate::job::launchd::Failed> {
         self.call(format!("print {target}"))?;
         self.advance(self.slow);
-        let mut lingering = self.lingering.lock().expect("the lingering lock");
+        let mut lingering = crate::lock::take(&self.lingering);
         if *lingering > 0 {
             *lingering -= 1;
             return Ok(true);
         }
-        Ok(*self.loaded.lock().expect("the loaded lock"))
+        Ok(*crate::lock::take(&self.loaded))
     }
 
     fn bootstrap(&self, domain: &str, plist: &Path) -> Result<(), crate::job::launchd::Failed> {
         let line = format!("bootstrap {domain} {}", plist.display());
-        if *self.lingering.lock().expect("the lingering lock") > 0 {
-            self.calls
-                .lock()
-                .expect("the calls lock")
-                .push(line.clone());
+        if *crate::lock::take(&self.lingering) > 0 {
+            crate::lock::take(&self.calls).push(line.clone());
             return Err(crate::job::launchd::Failed {
                 command: format!("launchctl {line}"),
                 detail: "it exited with 5: Input/output error".to_owned(),
             });
         }
         self.call(line)?;
-        *self.loaded.lock().expect("the loaded lock") = true;
+        *crate::lock::take(&self.loaded) = true;
         Ok(())
     }
 
     fn bootout(&self, target: &str) -> Result<(), crate::job::launchd::Failed> {
         self.call(format!("bootout {target}"))?;
-        *self.loaded.lock().expect("the loaded lock") = false;
-        *self.lingering.lock().expect("the lingering lock") = self.linger;
+        *crate::lock::take(&self.loaded) = false;
+        *crate::lock::take(&self.lingering) = self.linger;
         Ok(())
     }
 
     fn pause(&self) {
-        self.calls
-            .lock()
-            .expect("the calls lock")
-            .push("pause".to_owned());
+        crate::lock::take(&self.calls).push("pause".to_owned());
         self.advance(crate::job::launchd::PAUSE);
     }
 
     fn now(&self) -> Instant {
         static START: OnceLock<Instant> = OnceLock::new();
-        *START.get_or_init(Instant::now) + self.elapsed()
+        *START.get_or_init(crate::clock::now) + self.elapsed()
     }
 }
 
