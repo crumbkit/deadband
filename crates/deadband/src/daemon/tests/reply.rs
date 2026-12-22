@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use super::super::alive::stale_after;
 use super::super::seat::ask;
-use super::super::{SAMPLE_EVERY, Shared, WRITE_TIMEOUT, Waiter, lock};
+use super::super::{SAMPLE_EVERY, Shared, WRITE_TIMEOUT, Waiter};
 use super::timeline::{row, state};
-use super::{Client, Dial, REPLY_WITHIN, granted, job, queued, start};
+use super::{Client, Dial, REPLY_WITHIN, granted, held, job, queued, start};
 use crate::admit::{Hold, Lane};
 use crate::client::BEAT_SILENCE;
 use crate::probe::Pressure;
@@ -53,7 +53,7 @@ fn fill(ours: &UnixStream) {
 fn push_stuck(shared: &Shared, label: &str) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("the pair opens");
     fill(&ours);
-    lock(shared).queue.push(
+    held(shared).queue.push(
         Waiter {
             job: job(label),
             stream: ours.into(),
@@ -101,7 +101,7 @@ fn ask_stuck_on_thread(shared: &Shared, label: &str) -> (UnixStream, thread::Joi
 fn until_running(shared: &Shared, label: &str) {
     let begun = crate::clock::now();
     loop {
-        let timeline = lock(shared).timeline(crate::clock::now());
+        let timeline = held(shared).timeline(crate::clock::now());
         let running = timeline.jobs.iter().any(|row| {
             row.label.as_str() == label && matches!(row.state, JobState::Running { .. })
         });
@@ -149,7 +149,7 @@ fn left(shared: &Shared, label: &str) -> Option<Duration> {
     let mut longest = Duration::ZERO;
     while crate::clock::since(begun) < REPLY_WITHIN {
         let asked = crate::clock::now();
-        let state = lock(shared);
+        let state = held(shared);
         longest = longest.max(crate::clock::since(asked));
         let timeline = state.timeline(crate::clock::now());
         drop(state);
@@ -167,7 +167,7 @@ fn left(shared: &Shared, label: &str) -> Option<Duration> {
 /// Returns how long taking the queue lock of `shared` took.
 fn lock_wait(shared: &Shared) -> Duration {
     let begun = crate::clock::now();
-    drop(lock(shared));
+    drop(held(shared));
     crate::clock::since(begun)
 }
 
@@ -219,7 +219,7 @@ fn a_grant_that_cannot_be_written_frees_its_place_once_and_closes_the_connection
     let reply = reply_within(&mut reader, REPLY_WITHIN).expect("the daemon replies in time");
     assert!(matches!(reply, Some(Reply::Granted { .. })), "{reply:?}");
     drop(reader);
-    let timeline = lock(&shared).timeline(crate::clock::now());
+    let timeline = held(&shared).timeline(crate::clock::now());
     let rows = timeline
         .jobs
         .iter()
@@ -232,7 +232,7 @@ fn a_grant_that_cannot_be_written_frees_its_place_once_and_closes_the_connection
     );
     drop(next);
     serving.join().expect("the connection thread ends");
-    let timeline = lock(&shared).timeline(crate::clock::now());
+    let timeline = held(&shared).timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), 2, "{timeline:?}");
 }
 

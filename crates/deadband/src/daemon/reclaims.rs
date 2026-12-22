@@ -1,15 +1,21 @@
 //! What the daemon remembers of its reclaims for `deadband top`: each
 //! reclaimer's runs of the last ten minutes, and the plan of the reclaim
 //! that runs now. The list lives in memory only, so a restart forgets it.
+//! It also starts each reclaim on a thread of its own.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use super::{Log, Shared, lock, note};
 
 use crate::job::CommandLine;
 use crate::protocol::{
     Ago, KeptItem, Label, PLAN_ITEMS, ReclaimPlan, ReclaimRun, ReclaimRunState, ReclaimerRow, Short,
 };
-use crate::reclaim::{Config, Reclaimed, Reclaimer, Report};
+use crate::reclaim::{self, Config, ReclaimLock, Reclaimed, Reclaimer, Report, Resource};
+use crate::spawn;
 
 /// How long a run stays in the list: the window that `deadband top` shows.
 pub(super) const REMEMBER: Duration = Duration::from_secs(10 * 60);
@@ -217,5 +223,72 @@ impl Reclaims {
                 }
             })
             .collect()
+    }
+}
+
+/// Runs the reclaimers of `config` for `resource` on a thread of their
+/// own, so admission never waits for them, and records each outcome for
+/// `deadband status`. `quiet` says the last reclaim of `resource` freed
+/// nothing. The reclaim holds the lock in `lock_directory` (the state
+/// directory) while it runs; a daemon that finds it held, or that cannot
+/// start the thread, logs that and starts no reclaim now. A poisoned state
+/// lock leaves the state unchanged, and the sampler stops the daemon.
+pub(super) fn start_reclaim(
+    shared: &Shared,
+    config: Config,
+    lock_directory: Option<PathBuf>,
+    resource: Resource,
+    quiet: bool,
+    log: &Log,
+) {
+    let reclaiming = Arc::clone(shared);
+    let reclaim_log = Arc::clone(log);
+    let started = spawn::thread("deadband-reclaim", move || {
+        let (shared, log) = (reclaiming, reclaim_log);
+        let Some(_lock) = ReclaimLock::take(lock_directory.as_deref(), &log) else {
+            note(
+                &log,
+                format_args!("another daemon is reclaiming, so this daemon starts no reclaim now"),
+            );
+            skip_reclaim(&shared);
+            return;
+        };
+        let freed = reclaim::reclaim(
+            &config,
+            resource,
+            quiet,
+            &log,
+            &mut |reclaimed| {
+                if let Ok(mut state) = lock(&shared) {
+                    state.reclaims.ended(&reclaimed, crate::clock::now());
+                    state.reclaimed = Some(reclaimed);
+                }
+            },
+            &mut |reclaimer, report| {
+                if let Ok(mut state) = lock(&shared) {
+                    state.reclaims.planned(reclaimer, report);
+                }
+            },
+        );
+        if let Ok(mut state) = lock(&shared) {
+            state.watch.ended(freed, crate::clock::now());
+            state.reclaims.finish();
+        }
+    });
+    if let Err(error) = started {
+        note(
+            log,
+            format_args!(
+                "the reclaim thread could not start: {error}, so this daemon starts no reclaim now"
+            ),
+        );
+        skip_reclaim(shared);
+    }
+}
+
+/// Notes in `shared` that the reclaim that began did not run.
+fn skip_reclaim(shared: &Shared) {
+    if let Ok(mut state) = lock(shared) {
+        state.skip_reclaim();
     }
 }

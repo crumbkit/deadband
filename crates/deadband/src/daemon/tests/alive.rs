@@ -1,5 +1,6 @@
-//! The daemon ends when its socket file is gone or replaced or when its
-//! sampler panics, and it admits on a reading that has gone stale. It
+//! The daemon ends when its socket file is gone or replaced, when its
+//! sampler panics, or when a thread panicked while it held the state lock
+//! (BASE-50), and it admits on a reading that has gone stale. It
 //! writes no log line with the queue lock held, and it empties a standard
 //! error file that has grown past its limit.
 
@@ -15,9 +16,9 @@ use std::thread;
 use std::time::Duration;
 
 use super::super::alive::{Ending, LOG_LIMIT, age, standard_error_as, trim};
-use super::super::{Log, Settings, Shared, bind, lock, serve};
+use super::super::{Log, Settings, Shared, bind, sample, serve};
 use super::timeline::shared;
-use super::{CORES, Client, Dial, REPLY_WITHIN, SAMPLE_EVERY, granted, jobs, start};
+use super::{CORES, Client, Dial, REPLY_WITHIN, SAMPLE_EVERY, granted, held, jobs, start};
 use crate::admit::Hold;
 use crate::history::Recorder;
 use crate::history::tests::Scratch;
@@ -290,6 +291,104 @@ fn a_daemon_stops_serving_when_its_sampler_panics() {
     assert!(ended(&ends).to_string().contains("sampler"));
 }
 
+/// Panics on a thread of its own while it holds the state lock of
+/// `shared`, which leaves the lock poisoned.
+fn poison(shared: &Shared) {
+    let held = Arc::clone(shared);
+    let panicked = thread::spawn(move || {
+        let _state = crate::lock::take(&*held);
+        panic!("the test panics while it holds the state lock");
+    })
+    .join();
+    assert!(panicked.is_err(), "the test thread panicked");
+}
+
+/// Runs `thread` on its own thread with the state `shared` and a new
+/// ending, and returns the reason the ending sends, or `None` when it
+/// sends none within [`REPLY_WITHIN`].
+fn ending_of(
+    shared: &Shared,
+    thread: impl FnOnce(Shared, Receiver<()>, Log, Ending) + Send + 'static,
+) -> Option<String> {
+    let path = socket_path();
+    let listener = UnixListener::bind(&*path).expect("the test socket binds");
+    let (reason, ends) = mpsc::channel();
+    let ending = Ending::new(&listener, None, reason);
+    let (stop, stopped) = mpsc::channel::<()>();
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let shared = Arc::clone(shared);
+    thread::spawn(move || thread(shared, stopped, log, ending));
+    let ended = ends.recv_timeout(REPLY_WITHIN).ok();
+    drop(stop);
+    ended
+}
+
+#[test]
+fn the_sampler_stops_the_daemon_when_a_thread_panicked_while_it_held_the_state_lock() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    poison(&shared);
+    let reason = ending_of(&shared, |shared, stopped, log, ending| {
+        sample(
+            &shared,
+            &Dial::new(Pressure::Normal),
+            &stopped,
+            &log,
+            ending,
+        );
+    });
+    let reason = reason.expect("the sampler stops the daemon");
+    assert!(reason.contains("state"), "{reason}");
+}
+
+#[test]
+fn the_watchdog_stops_the_daemon_when_a_thread_panicked_while_it_held_the_state_lock() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    poison(&shared);
+    let reason = ending_of(&shared, |shared, stopped, log, ending| {
+        age(&shared, &stopped, &log, ending);
+    });
+    let reason = reason.expect("the watchdog stops the daemon");
+    assert!(reason.contains("state"), "{reason}");
+}
+
+#[test]
+fn the_sampler_keeps_serving_while_the_state_lock_is_whole() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    let path = socket_path();
+    let listener = UnixListener::bind(&*path).expect("the test socket binds");
+    let (reason, ends) = mpsc::channel::<String>();
+    let ending = Ending::new(&listener, None, reason);
+    let (stop, stopped) = mpsc::channel::<()>();
+    let (sampled, samples) = mpsc::channel();
+    let sampler = Arc::clone(&shared);
+    let sampling = thread::spawn(move || {
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        sample(
+            &sampler,
+            &Tells(Dial::new(Pressure::Normal), sampled),
+            &stopped,
+            &log,
+            ending,
+        );
+    });
+    for _ in 0..3 {
+        samples
+            .recv_timeout(REPLY_WITHIN)
+            .expect("the sampler samples");
+    }
+    assert!(
+        ends.try_recv().is_err(),
+        "the sampler sent no reason to stop"
+    );
+    drop(stop);
+    sampling
+        .join()
+        .expect("the sampler returns when it is stopped");
+}
+
 #[test]
 fn a_job_starts_when_the_sampler_stalls_and_its_last_reading_holds_the_job() {
     let dial = Dial::new(Pressure::Normal);
@@ -448,7 +547,7 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
     let (recorder, writer_end) = Recorder::channel(1, Arc::clone(&log));
     drop(writer_end);
     {
-        let mut state = lock(&shared);
+        let mut state = held(&shared);
         state.settings.sample_every = SAMPLE_EVERY;
         state.settings.machine_every = Duration::ZERO;
         state.recorder = Some(recorder);

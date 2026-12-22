@@ -115,12 +115,17 @@ pub(super) fn deliver(shared: &Shared, mut replies: Replies) {
         if failed.is_empty() {
             return;
         }
-        let mut state = lock(shared);
-        for id in failed.iter().filter_map(|outgoing| outgoing.granted) {
-            state.record(id, None, None);
-        }
-        replies = state.grant();
-        drop(state);
+        // A poisoned queue lock grants nothing more, and the sampler stops
+        // the daemon.
+        replies = lock(shared).map_or_else(
+            |_| Replies::default(),
+            |mut state| {
+                for id in failed.iter().filter_map(|outgoing| outgoing.granted) {
+                    state.record(id, None, None);
+                }
+                state.grant()
+            },
+        );
         for outgoing in &failed {
             // A connection that is already closed refuses the shutdown,
             // which leaves nothing to do.

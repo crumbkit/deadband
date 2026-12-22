@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Log, Settings, Unbound, bind, default_max_jobs, lock_path, serve};
+use super::{
+    Log, Settings, Shared, State, Unbound, bind, default_max_jobs, lock, lock_path, serve,
+};
 use crate::admit::{GIB, Hold, JobId, Lane, Threads};
 use crate::history::FILE;
 use crate::history::tests::{Scratch, handled, lines_of, write_file};
@@ -29,6 +31,11 @@ mod reply;
 mod shown;
 mod timeline;
 mod watch;
+
+/// Locks the daemon's state `shared`, which no test here has poisoned.
+fn held(shared: &Shared) -> std::sync::MutexGuard<'_, State> {
+    lock(shared).expect("no test poisons the state lock it locks")
+}
 
 /// How long a test waits for a reply that it expects.
 const REPLY_WITHIN: Duration = Duration::from_secs(10);

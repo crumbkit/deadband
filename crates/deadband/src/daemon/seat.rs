@@ -2,7 +2,9 @@
 //! job that an earlier daemon granted and that still runs. Each one's
 //! connection thread reads the job's working directory before it takes the
 //! queue lock, and then waits on the connection for the job's end.
-//! [`connection`] reads each connection's first line and serves it.
+//! [`connection`] reads each connection's first line and serves it. A
+//! thread that finds the queue lock poisoned closes its connection, so its
+//! client starts its job, and the sampler stops the daemon.
 
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
@@ -13,13 +15,16 @@ use super::reply::deliver;
 use super::{Shared, State, WRITE_TIMEOUT, Waiter, lock};
 use crate::admit::{JobId, Threads};
 use crate::history::{Arrival, Tally};
+use crate::lock::Poisoned;
 use crate::probe::ChildUsage;
 use crate::protocol::{Ago, Exit, Job, Reply, Request, Short, read_line, write_line};
 
 /// Serves one client on `stream`. A client that sends no first line within
 /// the settings' `first_line_within` is closed.
 pub(super) fn connection(shared: &Shared, stream: UnixStream) {
-    let first_line_within = lock(shared).settings.first_line_within;
+    let Ok(first_line_within) = lock(shared).map(|state| state.settings.first_line_within) else {
+        return;
+    };
     let timeouts = stream
         .set_write_timeout(Some(WRITE_TIMEOUT))
         .and_then(|()| stream.set_read_timeout(Some(first_line_within)));
@@ -39,15 +44,17 @@ pub(super) fn connection(shared: &Shared, stream: UnixStream) {
             }
         }
         Ok(Some(Request::Status)) => {
-            let jobs = lock(shared).jobs();
-            let _ = write_line(&mut &stream, &Reply::Jobs(jobs));
+            if let Ok(jobs) = lock(shared).map(|state| state.jobs()) {
+                let _ = write_line(&mut &stream, &Reply::Jobs(jobs));
+            }
         }
         Ok(Some(Request::Timeline)) => {
             // The write has its timeout and happens after the lock is
             // released, so a client that does not read holds up no job. The
             // fit also runs after the lock is released.
-            let timeline = lock(shared).timeline(crate::clock::now());
-            let _ = write_line(&mut &stream, &Reply::Timeline(timeline.fit()));
+            if let Ok(timeline) = lock(shared).map(|state| state.timeline(crate::clock::now())) {
+                let _ = write_line(&mut &stream, &Reply::Timeline(timeline.fit()));
+            }
         }
         Ok(Some(Request::Seat { job, threads, ran })) => {
             if stream.set_read_timeout(None).is_ok() {
@@ -67,9 +74,9 @@ pub(super) fn connection(shared: &Shared, stream: UnixStream) {
 /// no job. A daemon that records no job reads no warm directory. The lock
 /// is released before the disk is read, so the disk never holds the queue
 /// up.
-fn arrive(shared: &Shared, job: &mut Job, ran: Option<Ago>) -> Option<Arrival> {
+fn arrive(shared: &Shared, job: &mut Job, ran: Option<Ago>) -> Result<Option<Arrival>, Poisoned> {
     let (recording, warm_dirs, kind_tools) = {
-        let state = lock(shared);
+        let state = lock(shared)?;
         let config = &state.settings.reclaim;
         let recording = state.recorder.is_some();
         let warm_dirs = if recording {
@@ -84,7 +91,7 @@ fn arrive(shared: &Shared, job: &mut Job, ran: Option<Ago>) -> Option<Arrival> {
     if job.workspace.is_none() {
         job.workspace = arrival.place.workspace.take();
     }
-    recording.then_some(arrival)
+    Ok(recording.then_some(arrival))
 }
 
 /// Queues `job` for the client on `stream`, grants it when the admission
@@ -97,10 +104,14 @@ pub(super) fn ask(
     mut job: Job,
 ) {
     let stream = Arc::new(stream);
-    let arrival = arrive(shared, &mut job, None);
+    let Ok(arrival) = arrive(shared, &mut job, None) else {
+        return;
+    };
     let queued = crate::clock::now();
     let (id, replies) = {
-        let mut state = lock(shared);
+        let Ok(mut state) = lock(shared) else {
+            return;
+        };
         let (lane, beats) = (job.lane, job.beats);
         let ahead = state.queue.ahead_in(lane);
         let id = state.queue.push(
@@ -144,10 +155,16 @@ pub(super) fn seat(
     threads: Threads,
     ran: Ago,
 ) {
-    let arrival = arrive(shared, &mut job, Some(ran));
+    let Ok(arrival) = arrive(shared, &mut job, Some(ran)) else {
+        return;
+    };
     let now = crate::clock::now();
     let at = now.checked_sub(ran.duration()).unwrap_or(now);
-    let id = lock(shared).seat(job, stream, threads, at, arrival);
+    let Ok(mut state) = lock(shared) else {
+        return;
+    };
+    let id = state.seat(job, stream, threads, at, arrival);
+    drop(state);
     finish(shared, reader, id);
 }
 
@@ -155,11 +172,12 @@ pub(super) fn seat(
 /// the job, and starts the jobs that its place lets start.
 fn finish(shared: &Shared, reader: &mut BufReader<UnixStream>, id: JobId) {
     let (exit, usage) = read_end(reader);
-    let replies = {
-        let mut state = lock(shared);
-        state.record(id, Some(exit), usage);
-        state.grant()
+    let Ok(mut state) = lock(shared) else {
+        return;
     };
+    state.record(id, Some(exit), usage);
+    let replies = state.grant();
+    drop(state);
     deliver(shared, replies);
 }
 

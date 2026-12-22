@@ -15,7 +15,6 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -23,14 +22,15 @@ use std::time::{Duration, Instant};
 
 use self::alive::{Ending, age, passing, unstarted, wait_for_connection};
 use self::reading::{priority_active, read_machine};
-use self::reclaims::Reclaims;
+use self::reclaims::{Reclaims, start_reclaim};
 use self::reply::deliver;
 use self::timeline::Ended;
 use crate::admit::{Hold, JobId, Limits, Queue, Reading, disk_critical};
 use crate::history::{Arrival, Recorder, Tally};
+use crate::lock::Poisoned;
 use crate::probe::{Pressure, Probe};
 use crate::protocol::Job;
-use crate::reclaim::{self, ReclaimLock, Reclaimed, Resource, Watch};
+use crate::reclaim::{Reclaimed, Resource, Watch};
 use crate::spawn;
 
 mod alive;
@@ -187,10 +187,10 @@ impl State {
 /// The state that every thread of the daemon locks.
 type Shared = Arc<Mutex<State>>;
 
-/// Locks `shared` through crates/deadband/src/lock.rs, which says why a
-/// poisoned lock is recovered.
-fn lock(shared: &Shared) -> MutexGuard<'_, State> {
-    crate::lock::take(shared)
+/// Locks `shared`, or returns [`Poisoned`] when a thread panicked while it
+/// held the lock; crates/deadband/src/lock.rs says why the daemon then stops.
+fn lock(shared: &Shared) -> Result<MutexGuard<'_, State>, Poisoned> {
+    crate::lock::take_whole(shared)
 }
 
 /// Writes `line` to `log` after `deadband: `. A log that cannot be written
@@ -202,7 +202,8 @@ pub fn note(log: &Log, line: fmt::Arguments<'_>) {
 
 /// Serves clients on the listener of `bound` until accepting a connection
 /// fails in a way that another try cannot fix, the socket file at the
-/// listener's path or the lock file that `bound` holds is gone or replaced, the sampler panics, or the operating
+/// listener's path or the lock file that `bound` holds is gone or replaced, the sampler panics, a
+/// thread panicked while it held the state lock, or the operating
 /// system refuses the sampler's, the watchdog's or a connection's thread,
 /// and returns the reason as an error. It samples `probe` every
 /// `settings.sample_every`, and checks the socket file and the lock file
@@ -225,6 +226,7 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
         .history
         .clone()
         .and_then(|directory| Recorder::start(directory, log));
+    let every = settings.sample_every;
     let mut state = State::new(settings, reading, reserve_lanes);
     state.recorder = recorder;
     let shared: Shared = Arc::new(Mutex::new(state));
@@ -252,7 +254,6 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
     if let Err(error) = aging {
         return unstarted("watchdog", &error);
     }
-    let every = lock(&shared).settings.sample_every;
     if let Err(error) = listener.set_nonblocking(true) {
         return error;
     }
@@ -297,8 +298,9 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
 
 /// Samples `probe` every `sample_every` and starts the jobs that the new
 /// reading admits, until `stopped` receives or disconnects or `ending`
-/// says the daemon should stop. A panic here drops `ending`, which tells
-/// the accept loop to stop.
+/// says the daemon should stop. A panic here drops `ending`, and a
+/// poisoned state lock sends its reason, and either tells the accept loop
+/// to stop.
 ///
 /// The probe has no event to wait on, so the sampler polls it. The wait
 /// is a timed receive on the daemon's stop channel.
@@ -309,18 +311,23 @@ fn sample(
     log: &Log,
     mut ending: Ending,
 ) {
-    let every = lock(shared).settings.sample_every;
+    let Ok(every) = lock(shared).map(|state| state.settings.sample_every) else {
+        return ending.poisoned();
+    };
     while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
         if ending.tick() {
             return;
         }
-        let (before, settings) = {
-            let state = lock(shared);
-            (state.reading, state.settings.clone())
+        let Ok((before, settings)) =
+            lock(shared).map(|state| (state.reading, state.settings.clone()))
+        else {
+            return ending.poisoned();
         };
         let reading = read_machine(probe, &settings, log, Some(before));
         let reserve_lanes = priority_active(settings.priority_file.as_deref());
-        let mut state = lock(shared);
+        let Ok(mut state) = lock(shared) else {
+            return ending.poisoned();
+        };
         state.reading = reading;
         state.read_at = crate::clock::now();
         state.stale_noted = false;
@@ -343,58 +350,5 @@ fn sample(
         if let Some((config, lock_directory, resource, quiet)) = reclaim {
             start_reclaim(shared, config, lock_directory, resource, quiet, log);
         }
-    }
-}
-
-/// Runs the reclaimers of `config` for `resource` on a thread of their
-/// own, so admission never waits for them, and records each outcome for
-/// `deadband status`. `quiet` says the last reclaim of `resource` freed
-/// nothing. The reclaim holds the lock in `lock_directory` (the state
-/// directory) while it runs; a daemon that finds it held, or that cannot
-/// start the thread, logs that and starts no reclaim now.
-fn start_reclaim(
-    shared: &Shared,
-    config: reclaim::Config,
-    lock_directory: Option<PathBuf>,
-    resource: Resource,
-    quiet: bool,
-    log: &Log,
-) {
-    let reclaiming = Arc::clone(shared);
-    let reclaim_log = Arc::clone(log);
-    let started = spawn::thread("deadband-reclaim", move || {
-        let (shared, log) = (reclaiming, reclaim_log);
-        let Some(_lock) = ReclaimLock::take(lock_directory.as_deref(), &log) else {
-            note(
-                &log,
-                format_args!("another daemon is reclaiming, so this daemon starts no reclaim now"),
-            );
-            lock(&shared).skip_reclaim();
-            return;
-        };
-        let freed = reclaim::reclaim(
-            &config,
-            resource,
-            quiet,
-            &log,
-            &mut |reclaimed| {
-                let mut state = lock(&shared);
-                state.reclaims.ended(&reclaimed, crate::clock::now());
-                state.reclaimed = Some(reclaimed);
-            },
-            &mut |reclaimer, report| lock(&shared).reclaims.planned(reclaimer, report),
-        );
-        let mut state = lock(&shared);
-        state.watch.ended(freed, crate::clock::now());
-        state.reclaims.finish();
-    });
-    if let Err(error) = started {
-        note(
-            log,
-            format_args!(
-                "the reclaim thread could not start: {error}, so this daemon starts no reclaim now"
-            ),
-        );
-        lock(shared).skip_reclaim();
     }
 }

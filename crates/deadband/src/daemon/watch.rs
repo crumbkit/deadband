@@ -7,7 +7,8 @@
 //! [`stuck`](crate::stuck) under the lock, and writes each notice with the
 //! lock released, so admission never waits on a reading. The thread never
 //! signals or changes a job. Every failure here leaves the job running and
-//! writes one log line.
+//! writes one log line. A poisoned queue lock stops the thread, and the
+//! sampler stops the daemon.
 //!
 //! All of this state is in memory, and a restart of the daemon loses it.
 //! Each lease seats its job on the next daemon, which watches it with a
@@ -23,6 +24,7 @@ use self::hook::{Hooks, Stopper};
 use super::{Log, Shared, State, Watching, lock, note};
 use crate::admit::JobId;
 use crate::job::busiest::{Census, Failed};
+use crate::lock::Poisoned;
 use crate::probe::{Probe, ProcessUse, TreeUnreadable};
 use crate::protocol::{Ago, Label, OutsideJobs, Reply, StuckJob, write_line};
 use crate::spawn;
@@ -184,13 +186,14 @@ pub(super) fn start<P: Probe + Send + 'static>(
     stopped: mpsc::Receiver<()>,
     log: &Log,
 ) -> Option<Stopper> {
-    let (config, watching) = {
-        let state = lock(shared);
-        (
-            state.settings.reclaim.stuck.clone(),
-            state.settings.watching.clone(),
-        )
-    };
+    let (config, watching) = lock(shared)
+        .map(|state| {
+            (
+                state.settings.reclaim.stuck.clone(),
+                state.settings.watching.clone(),
+            )
+        })
+        .ok()?;
     let after = config.after?;
     let hooks = Hooks::new(config.on_stuck.clone(), watching.on_stuck_within, log);
     let stopper = hooks.stopper();
@@ -211,7 +214,9 @@ pub(super) fn start<P: Probe + Send + 'static>(
     let spawned = spawn::thread("deadband-watch", move || {
         let every = watcher.watching.every;
         while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
-            watcher.tick();
+            if watcher.tick().is_err() {
+                return;
+            }
         }
     });
     if let Err(error) = spawned {
@@ -224,21 +229,22 @@ pub(super) fn start<P: Probe + Send + 'static>(
 }
 
 impl<P: Probe> Watcher<P> {
-    /// Takes one sample of every watched job.
-    fn tick(&mut self) {
-        let mut roots = lock(&self.shared).watched_jobs();
+    /// Takes one sample of every watched job, or returns [`Poisoned`] when
+    /// a thread panicked while it held the queue lock.
+    fn tick(&mut self) -> Result<(), Poisoned> {
+        let mut roots = lock(&self.shared)?.watched_jobs();
         roots.retain(|(_, _, command)| !self.config.ignores(command));
         if roots.is_empty() {
-            let mut state = lock(&self.shared);
+            let mut state = lock(&self.shared)?;
             state.stuck.unreadable = false;
             state.stuck.busiest = None;
-            return;
+            return Ok(());
         }
         let (readings, failure) = self.read_trees(&roots);
         self.note_trees(failure.as_ref());
         let now = crate::clock::now();
         let (noticed, any_stuck) = {
-            let mut state = lock(&self.shared);
+            let mut state = lock(&self.shared)?;
             state.stuck.unreadable = failure.is_some();
             let noticed = state.apply(&readings, self.after, now);
             (noticed, !state.stuck_jobs(now).is_empty())
@@ -247,14 +253,15 @@ impl<P: Probe> Watcher<P> {
             let became = noticed
                 .iter()
                 .any(|each| matches!(each.change, Change::Stuck { .. }));
-            self.name_busiest(became, &readings, now);
+            self.name_busiest(became, &readings, now)?;
         } else {
-            lock(&self.shared).stuck.busiest = None;
+            lock(&self.shared)?.stuck.busiest = None;
         }
-        let busiest = lock(&self.shared).stuck.busiest.clone();
+        let busiest = lock(&self.shared)?.stuck.busiest.clone();
         for each in noticed {
-            self.tell(&each, busiest.as_ref());
+            self.tell(&each, busiest.as_ref())?;
         }
+        Ok(())
     }
 
     /// Reads the tree of each root with the lock released. A platform with
@@ -300,12 +307,17 @@ impl<P: Probe> Watcher<P> {
 
     /// Runs the process list when a job has just `became` stuck, or at most
     /// once per `census_every` while one stays stuck. It holds no lock.
-    fn name_busiest(&mut self, became: bool, readings: &[(JobId, Vec<ProcessUse>)], now: Instant) {
+    fn name_busiest(
+        &mut self,
+        became: bool,
+        readings: &[(JobId, Vec<ProcessUse>)],
+        now: Instant,
+    ) -> Result<(), Poisoned> {
         let due = self
             .census_at
             .is_none_or(|at| now.saturating_duration_since(at) >= self.watching.census_every);
         if !became && !due {
-            return;
+            return Ok(());
         }
         self.census_at = Some(now);
         let mut exclude: BTreeSet<u32> = readings
@@ -321,7 +333,7 @@ impl<P: Probe> Watcher<P> {
                 self.census_failing = false;
                 Some(busiest)
             }
-            Err(Failed::Running) => return,
+            Err(Failed::Running) => return Ok(()),
             Err(failed) => {
                 if !self.census_failing {
                     self.census_failing = true;
@@ -333,13 +345,14 @@ impl<P: Probe> Watcher<P> {
                 None
             }
         };
-        lock(&self.shared).stuck.busiest = busiest;
+        lock(&self.shared)?.stuck.busiest = busiest;
+        Ok(())
     }
 
     /// Writes the notice of `noticed` to its client with the lock released,
     /// and runs `on_stuck` when the job has become stuck. A write that fails
     /// or times out loses that line.
-    fn tell(&self, noticed: &Noticed, busiest: Option<&OutsideJobs>) {
+    fn tell(&self, noticed: &Noticed, busiest: Option<&OutsideJobs>) -> Result<(), Poisoned> {
         let quiet = |quiet: Duration| Ago::from_duration(quiet);
         let reply = match noticed.change {
             Change::Stuck { quiet: q } => Reply::Stuck {
@@ -354,12 +367,13 @@ impl<P: Probe> Watcher<P> {
             },
             Change::Active { quiet: q } => Reply::Active { quiet: quiet(q) },
         };
-        let stream = lock(&self.shared).notice_stream(noticed.id);
+        let stream = lock(&self.shared)?.notice_stream(noticed.id);
         if let Some(stream) = stream {
             let _ = write_line(&mut &*stream, &reply);
         }
         if let Change::Stuck { quiet } = noticed.change {
             self.hooks.run(noticed.label.as_str(), quiet, busiest);
         }
+        Ok(())
     }
 }
