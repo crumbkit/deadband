@@ -24,7 +24,7 @@ lanes="lane macos"
 
 # The rules of crumbkit's standard that the `lane` job checks, in the order
 # printed.
-lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-DUR-1 KIT-DUR-2 KIT-SKILL-1"
+lane_rules="KIT-2 KIT-4 KIT-5 KIT-6 KIT-7 KIT-DUR-1 KIT-DUR-2 KIT-PROC-1 KIT-SKILL-1"
 
 refuse() {
   echo "compliance-results: $1" >&2

@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The `on_stuck` command now runs in a process group of its own. When it
+  exits, deadband stops every process it left running in that group, such
+  as a helper it started in the background. Before, such a helper kept
+  running after the command exited.
+- deadband keeps only the last 64 KiB of each output stream of a
+  `launchctl` run, so a `launchctl` that prints without end cannot fill
+  deadband's memory.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

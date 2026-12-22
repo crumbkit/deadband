@@ -1,5 +1,5 @@
 //! Starts a helper program and waits for it with a deadline. The
-//! reclaimers, the `on_stuck` command and `/bin/ps` share this body; each
+//! reclaimers and `/bin/ps` share this body; each
 //! caller passes its command, what it does with the program's streams and
 //! what it does when the deadline passes.
 //!

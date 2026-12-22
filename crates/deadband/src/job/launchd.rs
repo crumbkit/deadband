@@ -11,15 +11,19 @@
 //!   plist's path, each passed as a separate value. No shell reads them.
 //! - Environment: the program inherits deadband's whole environment.
 //! - Streams and deadline: the program reads nothing on standard input, and
-//!   deadband keeps its standard output and standard error to report a
-//!   failure. There is no deadline, because launchctl only asks launchd
-//!   and returns, and a person waits at the terminal.
-//! - End: deadband waits for the program and reaps it, and never signals it.
+//!   deadband keeps the last 64 KiB of its standard output and of its
+//!   standard error to report a failure. There is no deadline, because
+//!   launchctl only asks launchd and returns, and a person waits at the
+//!   terminal.
+//! - End: crumbkit_process runs the program in deadband's own process
+//!   group, waits for it and reaps it, and never signals it.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
+
+use crumbkit_process::{Capture, Input, RunError, RunOptions, Scope, Status};
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +31,21 @@ mod tests;
 /// The exit code of `launchctl print` for a service that launchd has not
 /// loaded.
 const NOT_LOADED: i32 = 113;
+
+/// The most bytes of each output stream that deadband keeps from one
+/// launchctl run: the last ones, which hold the error.
+const OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// What one run printed and how it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Printed {
+    /// The exit code, or `None` when a signal ended the program.
+    code: Option<i32>,
+    /// The last [`OUTPUT_LIMIT`] bytes of standard output.
+    stdout: Vec<u8>,
+    /// The last [`OUTPUT_LIMIT`] bytes of standard error.
+    stderr: Vec<u8>,
+}
 
 /// A launchctl run that failed, or a per-user temporary directory that the
 /// system has no value for.
@@ -105,7 +124,7 @@ impl Launchd for System {
     fn is_loaded(&self, target: &str) -> Result<bool, Failed> {
         let words = ["print", target];
         let output = output("/bin/launchctl", &words)?;
-        loaded_from(output.status.code()).ok_or_else(|| failed("/bin/launchctl", &words, &output))
+        loaded_from(output.code).ok_or_else(|| failed("/bin/launchctl", &words, &output))
     }
 
     fn bootstrap(&self, domain: &str, plist: &Path) -> Result<(), Failed> {
@@ -144,36 +163,54 @@ fn loaded_from(code: Option<i32>) -> Option<bool> {
 /// Runs `/bin/launchctl` with `words` and returns `Ok` when it succeeds.
 fn launchctl(words: &[&str]) -> Result<(), Failed> {
     let output = output("/bin/launchctl", words)?;
-    if output.status.success() {
+    if output.code == Some(0) {
         Ok(())
     } else {
         Err(failed("/bin/launchctl", words, &output))
     }
 }
 
-/// Runs `program` with `words` and returns what it printed.
-fn output(program: &str, words: &[&str]) -> Result<Output, Failed> {
+/// Runs `program` with `words` and returns the last [`OUTPUT_LIMIT`] bytes
+/// of each stream it printed.
+fn output(program: &str, words: &[&str]) -> Result<Printed, Failed> {
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/deadband/src/job/launchd.rs runs launchctl; the module states PROC-2's items"
+        reason = "crates/deadband/src/job/launchd.rs builds the launchctl command that crumbkit_process::run starts; the module states PROC-2's items"
     )]
-    let output = Command::new(program)
-        .args(words)
-        .stdin(Stdio::null())
-        .output();
-    output.map_err(|error| Failed {
+    let mut command = Command::new(program);
+    command.args(words);
+    let options = RunOptions::new()
+        .stdin(Input::Null)
+        .stdout(Capture::tail(OUTPUT_LIMIT))
+        .stderr(Capture::tail(OUTPUT_LIMIT))
+        .scope(Scope::Child);
+    let finished = crumbkit_process::run(command, &options).map_err(|error| Failed {
         command: command_line(program, words),
-        detail: format!("it could not start: {error}"),
+        detail: match error {
+            RunError::Start(error) => format!("it could not start: {error}"),
+            RunError::Run(error) => format!("it could not be waited for: {error}"),
+            other => other.to_string(),
+        },
+    })?;
+    let code = match finished.status() {
+        Some(Status::Code(code)) => Some(code),
+        _ => None,
+    };
+    let (stdout, stderr) = finished.into_output();
+    Ok(Printed {
+        code,
+        stdout: stdout.into_bytes(),
+        stderr: stderr.into_bytes(),
     })
 }
 
 /// Returns the failure of a run that printed `output`.
-fn failed(program: &str, words: &[&str], output: &Output) -> Failed {
+fn failed(program: &str, words: &[&str], output: &Printed) -> Failed {
     let printed = [&output.stderr, &output.stdout]
         .into_iter()
         .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
         .find(|text| !text.is_empty());
-    let status = output.status.code().map_or_else(
+    let status = output.code.map_or_else(
         || "a signal ended it".to_owned(),
         |code| format!("it exited with {code}"),
     );
