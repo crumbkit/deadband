@@ -17,15 +17,19 @@
 //!   the caller's `on_timeout` once and then keeps waiting until the program
 //!   exits.
 //! - End: crumbkit_process starts the program in a process group of its own
-//!   and reaps it. deadband never stops or signals the program, even past
-//!   its deadline. Once the program exits, crumbkit_process kills every
-//!   process left in its group, such as a helper that the program started
-//!   in the background, and returns within REAP_GRACE plus DRAIN_GRACE.
+//!   and reaps it. deadband does not signal the program past its deadline.
+//!   Once the program exits, crumbkit_process kills every process left in
+//!   its group, such as a helper that the program started in the
+//!   background, and returns within REAP_GRACE plus DRAIN_GRACE. A
+//!   cancelled `cancel` kills the whole group at once; the daemon cancels
+//!   it when it stops serving.
 
 use std::io;
 use std::time::{Duration, Instant};
 
-use crumbkit_process::{Capture, Input, Outcome, RunError, RunOptions, Scope, Status, Zeroizing};
+use crumbkit_process::{
+    Cancel, Capture, Input, Outcome, RunError, RunOptions, Scope, Status, StopReason, Zeroizing,
+};
 
 use super::CommandLine;
 
@@ -38,12 +42,16 @@ pub enum Ended {
     /// The deadline passed before the command exited. `run` returns once it
     /// has exited.
     TimedOut,
+    /// The caller's cancel killed the command and its group.
+    Stopped,
 }
 
 /// Runs `command` with `input` on its standard input, and waits for it.
 /// When `timeout` passes first, it calls `on_timeout` once, waits until the
 /// command exits, and returns [`Ended::TimedOut`]. When the command exits,
-/// every process it left in its process group is killed.
+/// every process it left in its process group is killed. When `cancel` is
+/// cancelled first, the command and its whole group are killed at once,
+/// and `run` returns [`Ended::Stopped`].
 ///
 /// # Errors
 ///
@@ -52,6 +60,7 @@ pub fn run(
     command: &CommandLine,
     input: Vec<u8>,
     timeout: Duration,
+    cancel: &Cancel,
     on_timeout: impl Fn() + Send + Sync + 'static,
 ) -> io::Result<Ended> {
     let options = RunOptions::new()
@@ -59,12 +68,16 @@ pub fn run(
         .stdout(Capture::discard())
         .stderr(Capture::discard())
         .scope(Scope::Group)
+        .cancel(cancel)
         .overdue(Instant::now() + timeout, move |_| on_timeout());
     let finished =
         crumbkit_process::run(command.command(), &options).map_err(|error| match error {
             RunError::Start(error) | RunError::Run(error) => error,
             other => io::Error::other(other.to_string()),
         })?;
+    if finished.outcome() == Outcome::Stopped(StopReason::Cancelled) {
+        return Ok(Ended::Stopped);
+    }
     if finished.was_overdue() {
         return Ok(Ended::TimedOut);
     }

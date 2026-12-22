@@ -321,6 +321,8 @@ mod on_stuck {
 
     use super::reclaimer::Background;
     use crate::job::CommandLine;
+    use crumbkit_process::Cancel;
+
     use crate::job::on_stuck::{Ended, run};
 
     fn sh(script: &str) -> CommandLine {
@@ -333,6 +335,7 @@ mod on_stuck {
             &sh("test \"$(cat)\" = hello"),
             b"hello".to_vec(),
             Duration::from_secs(10),
+            &Cancel::new(),
             || panic!("the command runs within its deadline"),
         );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
@@ -340,9 +343,13 @@ mod on_stuck {
 
     #[test]
     fn a_failing_command_reports_its_exit_code() {
-        let ended = run(&sh("exit 4"), Vec::new(), Duration::from_secs(10), || {
-            panic!("the command runs within its deadline")
-        });
+        let ended = run(
+            &sh("exit 4"),
+            Vec::new(),
+            Duration::from_secs(10),
+            &Cancel::new(),
+            || panic!("the command runs within its deadline"),
+        );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(4)));
     }
 
@@ -356,6 +363,7 @@ mod on_stuck {
             &sh(&script),
             Vec::new(),
             Duration::from_millis(100),
+            &Cancel::new(),
             move || {
                 counted.fetch_add(1, Ordering::SeqCst);
             },
@@ -373,9 +381,13 @@ mod on_stuck {
         let background = Background::new();
         let script = format!("sleep 600 & echo $! >'{}'; exit 0", background.0.display());
         let started = Instant::now();
-        let ended = run(&sh(&script), Vec::new(), Duration::from_secs(30), || {
-            panic!("the command exits within its deadline")
-        });
+        let ended = run(
+            &sh(&script),
+            Vec::new(),
+            Duration::from_secs(30),
+            &Cancel::new(),
+            || panic!("the command exits within its deadline"),
+        );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
         assert!(
             started.elapsed() < Duration::from_secs(5),
@@ -395,11 +407,47 @@ mod on_stuck {
     }
 
     #[test]
+    fn a_cancelled_on_stuck_command_is_stopped_with_its_group() {
+        let background = Background::new();
+        let script = format!("sleep 600 & echo $! >'{}'; wait", background.0.display());
+        let cancel = Cancel::new();
+        let cancelling = cancel.clone();
+        let file = background.0.clone();
+        std::thread::spawn(move || {
+            while !file.exists() {
+                std::thread::yield_now();
+            }
+            cancelling.cancel();
+        });
+        let ended = run(
+            &sh(&script),
+            Vec::new(),
+            Duration::from_secs(30),
+            &cancel,
+            || panic!("the command is stopped within its deadline"),
+        );
+        assert_eq!(ended.expect("sh starts"), Ended::Stopped);
+        let pid = background.pid().expect("the command wrote its sleep's pid");
+        let gone = Instant::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && Instant::now() < gone {
+            std::thread::yield_now();
+        }
+        assert!(
+            test_kill_process(pid).is_err(),
+            "the sleep in the cancelled command's group is still running"
+        );
+    }
+
+    #[test]
     fn a_command_with_a_program_and_arguments_runs_with_each_argument_separate() {
         let command = CommandLine::of(&["test", "a b", "=", "a b"]);
-        let ended = run(&command, Vec::new(), Duration::from_secs(10), || {
-            panic!("the command runs within its deadline")
-        });
+        let ended = run(
+            &command,
+            Vec::new(),
+            Duration::from_secs(10),
+            &Cancel::new(),
+            || panic!("the command runs within its deadline"),
+        );
         assert_eq!(ended.expect("test starts"), Ended::Exited(Some(0)));
     }
 }

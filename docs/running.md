@@ -244,11 +244,13 @@ It reads one JSON object on standard input, with the job's `label`, its
 read, `{"state":"quiet"}` when no process outside the jobs reaches 50% of one
 core, and otherwise `{"state":"busy","name":"syspolicyd","cpu_percent":470}`.
 deadband discards its output. A failure is one log line, and a command still
-running after 60 seconds is logged once and left running, because deadband
-never signals it. The command runs in a process group of its own, and when
+running after 60 seconds is logged once and left running. The command runs in a process group of its own, and when
 it exits deadband stops every process it left running in that group, such
 as a helper it started in the background. A process that leaves the group,
-such as one that calls `setsid`, keeps running. At most 8 run at once; a job that becomes stuck while 8 run
+such as one that calls `setsid`, keeps running. When the daemon stops
+serving, it kills each running command's group. If the daemon crashes or
+launchd kills it, a running command's process group survives; end it by
+hand. At most 8 run at once; a job that becomes stuck while 8 run
 gets none, and the log says so.
 
 ## The job history
