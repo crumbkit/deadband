@@ -233,7 +233,7 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
     let sampler = Arc::clone(&shared);
     let sampler_log = Arc::clone(log);
     let (_watching, watch_stopped) = mpsc::channel::<()>();
-    watch::start(&shared, probe.clone(), watch_stopped, log);
+    let _on_stuck = watch::start(&shared, probe.clone(), watch_stopped, log);
     let (reason, ends) = mpsc::channel::<String>();
     let watchdog_ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason.clone());
     let ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason).trimming(log);

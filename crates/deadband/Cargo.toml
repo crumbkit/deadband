@@ -39,6 +39,14 @@ crumbkit-skills = "0.6.5"
 # either. Its PathLock takes the daemon's socket lock, the service lock, the
 # reclaim lock and the job history's lock. crumbkit already depends on it.
 crumbkit-durable = "0.6.5"
+# crumbkit-process runs the `on_stuck` command and `/bin/launchctl`. It
+# starts the `on_stuck` command in a process group of its own and kills what
+# the command leaves running in that group when it exits, and it keeps only
+# the last 64 KiB of each launchctl output stream. An eval of crumbkit-process
+# 0.6.10 found that both runs fit its API. On macOS and Linux it adds itself
+# and zeroize to the build; crumbkit already depends on rustix. Its
+# Windows-only process-wrap is in Cargo.lock and is never built here.
+crumbkit-process = "0.6.5"
 # serde and schemars derive the JSON form and the JSON Schema of the sample
 # that `deadband status --json` prints. crumbkit already depends on both.
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }

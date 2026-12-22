@@ -1,14 +1,11 @@
 //! Tests of the pure parts of the launchctl runs: what an exit code of
 //! `launchctl print` means, and how a failed run reads.
 
-use std::os::unix::process::ExitStatusExt;
-use std::process::{ExitStatus, Output};
+use super::{Printed, command_line, failed, loaded_from, output};
 
-use super::{command_line, failed, loaded_from};
-
-fn exited(code: i32, stderr: &str) -> Output {
-    Output {
-        status: ExitStatus::from_raw(code << 8),
+fn exited(code: i32, stderr: &str) -> Printed {
+    Printed {
+        code: Some(code),
         stdout: Vec::new(),
         stderr: stderr.as_bytes().to_vec(),
     }
@@ -68,5 +65,27 @@ fn a_failed_run_that_printed_nothing_names_only_its_exit_code() {
     assert_eq!(
         failure.to_string(),
         "getconf DARWIN_USER_TEMP_DIR failed: it exited with 1"
+    );
+}
+
+#[test]
+fn launchctl_output_past_the_limit_keeps_only_its_last_64_kib() {
+    let words = [
+        "-c",
+        "head -c 1000000 /dev/zero | tr '\\0' a; printf tail >&2; exit 3",
+    ];
+
+    let printed = output("/bin/sh", &words).expect("sh starts");
+
+    assert!(
+        printed.stdout.len() <= 64 * 1024,
+        "standard output kept {} bytes",
+        printed.stdout.len()
+    );
+    assert!(printed.stdout.iter().all(|byte| *byte == b'a'));
+    assert!(printed.stderr.len() <= 64 * 1024);
+    assert_eq!(
+        failed("/bin/sh", &words, &printed).detail,
+        "it exited with 3: tail"
     );
 }

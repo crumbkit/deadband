@@ -313,9 +313,16 @@ mod busiest {
 }
 
 mod on_stuck {
-    use std::time::Duration;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
+    use rustix::process::test_kill_process;
+
+    use super::reclaimer::Background;
     use crate::job::CommandLine;
+    use crumbkit_process::Cancel;
+
     use crate::job::on_stuck::{Ended, run};
 
     fn sh(script: &str) -> CommandLine {
@@ -328,6 +335,7 @@ mod on_stuck {
             &sh("test \"$(cat)\" = hello"),
             b"hello".to_vec(),
             Duration::from_secs(10),
+            &Cancel::new(),
             || panic!("the command runs within its deadline"),
         );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
@@ -335,39 +343,111 @@ mod on_stuck {
 
     #[test]
     fn a_failing_command_reports_its_exit_code() {
-        let ended = run(&sh("exit 4"), Vec::new(), Duration::from_secs(10), || {
-            panic!("the command runs within its deadline")
-        });
+        let ended = run(
+            &sh("exit 4"),
+            Vec::new(),
+            Duration::from_secs(10),
+            &Cancel::new(),
+            || panic!("the command runs within its deadline"),
+        );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(4)));
     }
 
     #[test]
-    fn a_command_past_its_deadline_calls_on_timeout_once_and_is_waited_for_and_never_signalled() {
-        let mut calls = 0;
+    fn an_on_stuck_command_past_its_deadline_reports_once_and_is_waited_for() {
+        let finished = Background::new();
+        let script = format!("sleep 1; touch '{}'", finished.0.display());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
         let ended = run(
-            &sh("sleep 0.3; exit 5"),
+            &sh(&script),
             Vec::new(),
-            Duration::from_millis(20),
-            || calls += 1,
+            Duration::from_millis(100),
+            &Cancel::new(),
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            },
         );
-        assert_eq!(calls, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(ended.expect("sh starts"), Ended::TimedOut);
+        assert!(
+            finished.0.exists(),
+            "the command ran to its end without a signal"
+        );
     }
 
     #[test]
-    fn a_command_whose_waiting_thread_cannot_start_reports_the_error() {
-        crate::spawn::refuse("deadband-on-stuck-wait");
-        let ended = run(&sh("exit 0"), Vec::new(), Duration::from_secs(10), || {});
-        crate::spawn::allow();
-        assert!(ended.is_err(), "{ended:?}");
+    fn an_on_stuck_command_that_leaves_a_process_running_has_it_stopped_when_it_exits() {
+        let background = Background::new();
+        let script = format!("sleep 600 & echo $! >'{}'; exit 0", background.0.display());
+        let started = Instant::now();
+        let ended = run(
+            &sh(&script),
+            Vec::new(),
+            Duration::from_secs(30),
+            &Cancel::new(),
+            || panic!("the command exits within its deadline"),
+        );
+        assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        let pid = background.pid().expect("the command wrote its sleep's pid");
+        // The sleep's new parent reaps it once crumbkit has killed it.
+        let gone = Instant::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && Instant::now() < gone {
+            std::thread::yield_now();
+        }
+        assert!(
+            test_kill_process(pid).is_err(),
+            "the sleep that the command left running is still running"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_on_stuck_command_is_stopped_with_its_group() {
+        let background = Background::new();
+        let script = format!("sleep 600 & echo $! >'{}'; wait", background.0.display());
+        let cancel = Cancel::new();
+        let cancelling = cancel.clone();
+        let file = background.0.clone();
+        std::thread::spawn(move || {
+            while !file.exists() {
+                std::thread::yield_now();
+            }
+            cancelling.cancel();
+        });
+        let ended = run(
+            &sh(&script),
+            Vec::new(),
+            Duration::from_secs(30),
+            &cancel,
+            || panic!("the command is stopped within its deadline"),
+        );
+        assert_eq!(ended.expect("sh starts"), Ended::Stopped);
+        let pid = background.pid().expect("the command wrote its sleep's pid");
+        let gone = Instant::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && Instant::now() < gone {
+            std::thread::yield_now();
+        }
+        assert!(
+            test_kill_process(pid).is_err(),
+            "the sleep in the cancelled command's group is still running"
+        );
     }
 
     #[test]
     fn a_command_with_a_program_and_arguments_runs_with_each_argument_separate() {
         let command = CommandLine::of(&["test", "a b", "=", "a b"]);
-        let ended = run(&command, Vec::new(), Duration::from_secs(10), || {
-            panic!("the command runs within its deadline")
-        });
+        let ended = run(
+            &command,
+            Vec::new(),
+            Duration::from_secs(10),
+            &Cancel::new(),
+            || panic!("the command runs within its deadline"),
+        );
         assert_eq!(ended.expect("test starts"), Ended::Exited(Some(0)));
     }
 }
@@ -391,16 +471,16 @@ mod reclaimer {
 
     /// The file where a test's background process writes its process ID,
     /// whose drop ends that process, so it never outlives the test.
-    struct Background(PathBuf);
+    pub(super) struct Background(pub(super) PathBuf);
 
     impl Background {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let n = NEXT.fetch_add(1, Ordering::SeqCst);
             Self(std::env::temp_dir().join(format!("db-bg-{}-{n}", std::process::id())))
         }
 
-        fn pid(&self) -> Option<Pid> {
+        pub(super) fn pid(&self) -> Option<Pid> {
             let text = std::fs::read_to_string(&self.0).ok()?;
             Pid::from_raw(text.trim().parse().ok()?)
         }

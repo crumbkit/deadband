@@ -14,17 +14,24 @@
 //! - Streams and deadline: the program reads the caller's bytes on standard
 //!   input, and deadband discards its standard output and error. The
 //!   deadline is the timeout the caller passes. When it passes, `run` calls
-//!   the caller's `on_timeout` and then keeps waiting until the program
+//!   the caller's `on_timeout` once and then keeps waiting until the program
 //!   exits.
-//! - End: deadband waits for the program and reaps it. deadband never stops
-//!   or signals it, even past its deadline.
+//! - End: crumbkit_process starts the program in a process group of its own
+//!   and reaps it. deadband does not signal the program past its deadline.
+//!   Once the program exits, crumbkit_process kills every process left in
+//!   its group, such as a helper that the program started in the
+//!   background, and returns within REAP_GRACE plus DRAIN_GRACE. A
+//!   cancelled `cancel` kills the whole group at once; the daemon cancels
+//!   it when it stops serving.
 
-use std::io::{self, Write};
-use std::process::Stdio;
-use std::time::Duration;
+use std::io;
+use std::time::{Duration, Instant};
+
+use crumbkit_process::{
+    Cancel, Capture, Input, Outcome, RunError, RunOptions, Scope, Status, StopReason, Zeroizing,
+};
 
 use super::CommandLine;
-use super::wait::{self, AfterDeadline, Waited};
 
 /// How the command ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,11 +42,16 @@ pub enum Ended {
     /// The deadline passed before the command exited. `run` returns once it
     /// has exited.
     TimedOut,
+    /// The caller's cancel killed the command and its group.
+    Stopped,
 }
 
 /// Runs `command` with `input` on its standard input, and waits for it.
-/// When `timeout` passes first, it calls `on_timeout`, waits until the
-/// command exits, and returns [`Ended::TimedOut`].
+/// When `timeout` passes first, it calls `on_timeout` once, waits until the
+/// command exits, and returns [`Ended::TimedOut`]. When the command exits,
+/// every process it left in its process group is killed. When `cancel` is
+/// cancelled first, the command and its whole group are killed at once,
+/// and `run` returns [`Ended::Stopped`].
 ///
 /// # Errors
 ///
@@ -48,30 +60,29 @@ pub fn run(
     command: &CommandLine,
     input: Vec<u8>,
     timeout: Duration,
-    on_timeout: impl FnOnce(),
+    cancel: &Cancel,
+    on_timeout: impl Fn() + Send + Sync + 'static,
 ) -> io::Result<Ended> {
-    let mut started = command.command();
-    started
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let waited = wait::start_and_wait(
-        "deadband-on-stuck-wait",
-        started,
-        move |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                // A command that closes its input early loses the rest of it.
-                let _ = stdin.write_all(&input);
-            }
-        },
-        timeout,
-        || {
-            on_timeout();
-            AfterDeadline::KeepWaiting
-        },
-    )?;
-    Ok(match waited {
-        Waited::Exited(status, ()) => Ended::Exited(status.code()),
-        Waited::Late => Ended::TimedOut,
+    let options = RunOptions::new()
+        .stdin(Input::Bytes(Zeroizing::new(input)))
+        .stdout(Capture::discard())
+        .stderr(Capture::discard())
+        .scope(Scope::Group)
+        .cancel(cancel)
+        .overdue(Instant::now() + timeout, move |_| on_timeout());
+    let finished =
+        crumbkit_process::run(command.command(), &options).map_err(|error| match error {
+            RunError::Start(error) | RunError::Run(error) => error,
+            other => io::Error::other(other.to_string()),
+        })?;
+    if finished.outcome() == Outcome::Stopped(StopReason::Cancelled) {
+        return Ok(Ended::Stopped);
+    }
+    if finished.was_overdue() {
+        return Ok(Ended::TimedOut);
+    }
+    Ok(match finished.outcome() {
+        Outcome::Ended(Status::Code(code)) => Ended::Exited(Some(code)),
+        _ => Ended::Exited(None),
     })
 }

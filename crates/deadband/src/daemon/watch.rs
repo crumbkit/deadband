@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use self::hook::Hooks;
+use self::hook::{Hooks, Stopper};
 use super::{Log, Shared, State, Watching, lock, note};
 use crate::admit::JobId;
 use crate::job::busiest::{Census, Failed};
@@ -176,13 +176,14 @@ struct Watcher<P> {
 }
 
 /// Starts the watch thread, unless the config turns detection off. The
-/// thread stops when `stopped` receives or disconnects.
+/// thread stops when `stopped` receives or disconnects. Returns the
+/// stopper of its `on_stuck` commands, or `None` when it starts none.
 pub(super) fn start<P: Probe + Send + 'static>(
     shared: &Shared,
     probe: P,
     stopped: mpsc::Receiver<()>,
     log: &Log,
-) {
+) -> Option<Stopper> {
     let (config, watching) = {
         let state = lock(shared);
         (
@@ -190,10 +191,9 @@ pub(super) fn start<P: Probe + Send + 'static>(
             state.settings.watching.clone(),
         )
     };
-    let Some(after) = config.after else {
-        return;
-    };
+    let after = config.after?;
     let hooks = Hooks::new(config.on_stuck.clone(), watching.on_stuck_within, log);
+    let stopper = hooks.stopper();
     let mut watcher = Watcher {
         shared: Arc::clone(shared),
         probe,
@@ -220,6 +220,7 @@ pub(super) fn start<P: Probe + Send + 'static>(
             format_args!("the watch thread could not start: {error}, so no job is flagged stuck"),
         );
     }
+    Some(stopper)
 }
 
 impl<P: Probe> Watcher<P> {

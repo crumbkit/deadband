@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 /// The rules of crumbkit's standard that the `lane` job's clippy, tests and
 /// skill check judge, in the order the script prints them. KIT-1 and KIT-3
 /// are judged by a review in standards.toml instead.
-const LANE_RULES: [&str; 8] = [
+const LANE_RULES: [&str; 9] = [
     "KIT-2",
     "KIT-4",
     "KIT-5",
@@ -23,6 +23,7 @@ const LANE_RULES: [&str; 8] = [
     "KIT-7",
     "KIT-DUR-1",
     "KIT-DUR-2",
+    "KIT-PROC-1",
     "KIT-SKILL-1",
 ];
 
@@ -395,6 +396,44 @@ fn crumbkit_standards_toml_adopts_the_profile_of_each_crumbkit_crate_deadband_us
         profiled_dependencies(),
         "KIT-7: crumbkit-standards.toml's `profiles` names each crumbkit crate with a \
          profile that crates/*/Cargo.toml names as a normal or build dependency"
+    );
+}
+
+/// Returns the owners or paths, under `key`, of each table of the array
+/// `array` in crumbkit-standards.toml whose rule is `rule`.
+fn paths_of(array: &str, rule: &str, key: &str) -> Vec<BTreeSet<String>> {
+    tables(&table("crumbkit-standards.toml"), array)
+        .into_iter()
+        .filter(|entry| string(entry, "rule") == rule)
+        .map(|entry| strings(entry, key))
+        .collect()
+}
+
+#[test]
+fn kit_proc_1_binds_on_stuck_and_launchctl_and_excepts_the_other_starts() {
+    let job = |files: &[&str]| -> BTreeSet<String> {
+        files
+            .iter()
+            .map(|file| format!("crates/deadband/src/{file}"))
+            .collect()
+    };
+    assert!(
+        strings(&table("crumbkit-standards.toml"), "profiles").contains("crumbkit-process"),
+        "crumbkit-standards.toml adopts the crumbkit-process profile"
+    );
+    assert_eq!(
+        paths_of("binding", "KIT-PROC-1", "owners"),
+        vec![job(&["job/on_stuck.rs", "job/launchd.rs"])]
+    );
+    assert_eq!(
+        paths_of("exception", "KIT-PROC-1", "paths"),
+        vec![job(&[
+            "job.rs",
+            "job/forward.rs",
+            "job/reclaimer.rs",
+            "job/busiest.rs",
+            "job/wait.rs",
+        ])]
     );
 }
 

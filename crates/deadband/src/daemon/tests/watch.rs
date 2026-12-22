@@ -1,13 +1,16 @@
 //! Tests of the watch thread, one for each failure in the plan and a twin
 //! that is not flagged for each flagged case.
 
+use std::io;
 use std::net::Shutdown;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 use super::super::{Log, Settings, Watching, bind, serve};
 use super::timeline::{ended, row, timeline_until};
@@ -121,6 +124,16 @@ fn sh(script: &str) -> CommandLine {
 }
 
 fn start(probe: &Trees, options: Options) -> (TestSocket, Arc<Mutex<Vec<u8>>>) {
+    let (path, written, _ends) = start_ending(probe, options);
+    (path, written)
+}
+
+/// Starts a daemon as [`start`] does, and returns as well a channel that
+/// receives the error `serve` returns once it has returned.
+fn start_ending(
+    probe: &Trees,
+    options: Options,
+) -> (TestSocket, Arc<Mutex<Vec<u8>>>, mpsc::Receiver<io::Error>) {
     let path = socket_path();
     let bound = bind(&path).expect("the test socket binds");
     let written = Arc::new(Mutex::new(Vec::new()));
@@ -141,11 +154,12 @@ fn start(probe: &Trees, options: Options) -> (TestSocket, Arc<Mutex<Vec<u8>>>) {
         ..Settings::new(NonZeroUsize::new(4).expect("positive"), None, None, None)
     };
     let probe = probe.clone();
+    let (ended, ends) = mpsc::channel();
     thread::spawn(move || {
         let bound = bound;
-        serve(&bound, probe, settings, &log)
+        let _ = ended.send(serve(&bound, probe, settings, &log));
     });
-    (path, written)
+    (path, written, ends)
 }
 
 fn watched(label: &str, pid: u32) -> Job {
@@ -488,6 +502,50 @@ fn an_on_stuck_command_that_cannot_start_is_named_in_the_log_when_a_job_becomes_
         let _ = jobs(&path);
         assert!(begun.elapsed() < REPLY_WITHIN, "{}", log_text(&log));
     }
+}
+
+#[test]
+fn an_on_stuck_command_still_running_when_the_daemon_stops_serving_is_stopped_with_its_group() {
+    let file = std::env::temp_dir().join(format!("db-hook-left-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    let probe = Trees::new(QUIET);
+    let mut options = Options::default();
+    options.stuck.on_stuck = Some(sh(&format!(
+        "sleep 600 & echo $! >'{}'; wait",
+        file.display()
+    )));
+    let (path, _log, ends) = start_ending(&probe, options);
+    let _client = ask(&path, watched("left-running", ROOT));
+    let begun = Instant::now();
+    let pid = loop {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Some(pid) = text.trim().parse().ok().and_then(Pid::from_raw) {
+            break pid;
+        }
+        assert!(begun.elapsed() < REPLY_WITHIN, "the on_stuck command ran");
+        let _ = jobs(&path);
+    };
+    std::fs::remove_file(&*path).expect("the socket file is removed");
+    ends.recv_timeout(REPLY_WITHIN)
+        .expect("the daemon stops serving");
+    // The sleep's new parent reaps it once the daemon has killed it.
+    let gone = Instant::now() + Duration::from_secs(5);
+    while test_kill_process(pid).is_ok() && Instant::now() < gone {
+        thread::yield_now();
+    }
+    let survived = test_kill_process(pid).is_ok();
+    if survived {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test ends the background sleep that its own on_stuck script started"
+        )]
+        let _ = kill_process(pid, Signal::KILL);
+    }
+    let _ = std::fs::remove_file(&file);
+    assert!(
+        !survived,
+        "the on_stuck command's sleep outlived the daemon that started it"
+    );
 }
 
 fn timeline(path: &Path) -> crate::protocol::Timeline {

@@ -1,8 +1,9 @@
 # The union of the clippy.toml fragments of the base, cli, child-process and
-# durable-state profiles of the Rust standards and the crumbkit-durable
-# profile of crumbkit's standard. The DUR-1 and DUR-2 entries also serve
-# crumbkit's KIT-DUR-1 and KIT-DUR-2, and std::fs::hard_link is the one
-# KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
+# durable-state profiles of the Rust standards and the crumbkit-durable and
+# crumbkit-process profiles of crumbkit's standard. The PROC-1 entries also
+# serve crumbkit's KIT-PROC-1, whose entries they hold. The DUR-1 and DUR-2
+# entries also serve crumbkit's KIT-DUR-1 and KIT-DUR-2, and
+# std::fs::hard_link is the one KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
 # owning module, which suppresses the lint with #[expect] and a reason
 # (BASE-5). The environment, process, priority and entry-point effects have
 # owning modules now, and their reasons name them. The DUR-1 entries have no
