@@ -7,7 +7,7 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::rc::Rc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crumbkit::Failure;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -206,7 +206,7 @@ fn reply_line(up: u64) -> Vec<u8> {
 }
 
 fn phase(model: &Model) -> Phase {
-    model.phase(Instant::now(), 80, 16)
+    model.phase(crate::clock::now(), 80, 16)
 }
 
 fn model() -> Model {

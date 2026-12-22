@@ -113,10 +113,10 @@ fn status_with_json_gives_the_daemon_state_of_each_kind() {
     assert!(out.contains(r#""daemon_state":"not_loaded""#), "{out}");
     assert!(out.contains(r#""daemon":null"#), "{out}");
 
-    *launchd.loaded.lock().expect("the loaded lock") = true;
+    *crate::lock::take(&launchd.loaded) = true;
     let (_, out, _) = test.run(&["status", "--json"]);
     assert!(out.contains(r#""daemon_state":"loaded_silent""#), "{out}");
-    *launchd.loaded.lock().expect("the loaded lock") = false;
+    *crate::lock::take(&launchd.loaded) = false;
 
     test.start_daemon(1);
     let (_, out, _) = test.run(&["status", "--json"]);
@@ -354,7 +354,7 @@ fn a_service_command_takes_its_lock_under_home_whatever_xdg_state_home_says() {
     let state = home.join(".local/state/deadband");
     std::fs::create_dir_all(&state).expect("the state directory is made");
     let _held =
-        crumbkit_durable::PathLock::acquire(&state.join("service.lock"), std::time::Instant::now())
+        crumbkit_durable::PathLock::acquire(&state.join("service.lock"), crate::clock::now())
             .expect("the lock is free");
 
     let (code, _, err) = test.run(&["service", "install"]);

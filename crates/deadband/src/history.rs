@@ -16,7 +16,7 @@
 //! compiler that a cache's server runs is not a child of the job. Peak memory
 //! is the largest single process, and it is not a sum across processes.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -57,7 +57,7 @@ pub const MACHINE_EVERY: Duration = Duration::from_secs(60);
 /// gives 0.
 #[must_use]
 pub fn now_ms() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = crate::clock::wall().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| {
         u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
     })

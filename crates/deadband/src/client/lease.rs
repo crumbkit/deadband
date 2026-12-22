@@ -26,7 +26,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::connect;
@@ -105,7 +105,7 @@ impl Lease {
                 path: path.to_owned(),
                 job: job.clone(),
                 threads,
-                started: Instant::now(),
+                started: crate::clock::now(),
                 notices: notices.cloned(),
             };
             spawn::thread("deadband-lease", move || watcher.run(read))
@@ -193,11 +193,10 @@ impl Seat {
         }
     }
 
-    /// Locks the state. A panic while the lock was held left a whole
-    /// state, because every change to it is one assignment, and the job's
-    /// thread must keep going.
+    /// Locks the state through crates/deadband/src/lock.rs, which says why
+    /// a poisoned lock is recovered.
     fn lock(&self) -> MutexGuard<'_, SeatState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock::take(&self.state)
     }
 
     /// Writes `done` to the connection the seat holds, if it holds one,
@@ -230,12 +229,10 @@ impl Seat {
     /// Waits for [`RETRY_EVERY`], and returns at once with `true` when the
     /// job has ended.
     fn ended_after_wait(&self) -> bool {
-        let state = self
-            .changed
-            .wait_timeout_while(self.lock(), RETRY_EVERY, |state| {
+        let state =
+            crate::lock::wait_timeout_while(&self.changed, self.lock(), RETRY_EVERY, |state| {
                 !matches!(state, SeatState::Ended)
-            })
-            .map_or_else(|poisoned| poisoned.into_inner().0, |(state, _)| state);
+            });
         matches!(*state, SeatState::Ended)
     }
 
@@ -353,7 +350,7 @@ impl Watcher {
         let seat = Request::Seat {
             job: self.job.clone(),
             threads: self.threads,
-            ran: Ago::between(self.started, Instant::now()),
+            ran: Ago::between(self.started, crate::clock::now()),
         };
         self.seat.install(stream, &seat).then_some(read)
     }

@@ -148,7 +148,7 @@ fn a_lease_that_cannot_be_watched_says_so_and_the_job_still_ends_with_the_daemon
     let (sender, lines) = mpsc::channel();
     let sender = Mutex::new(sender);
     let notices = Notices::new(move |line| {
-        let _ = sender.lock().expect("locks").send(line.to_owned());
+        let _ = crate::lock::take(&sender).send(line.to_owned());
     });
     crate::spawn::refuse("deadband-lease");
     let lease = Lease::watched(

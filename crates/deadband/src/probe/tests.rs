@@ -132,7 +132,7 @@ fn the_system_probe_says_why_it_cannot_read_a_missing_directory() {
 
 #[cfg(target_os = "macos")]
 mod tree {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use crate::probe::{Probe, System};
 
@@ -147,9 +147,9 @@ mod tree {
             .spawn()
             .expect("sh starts");
         let root = child.id();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = crate::clock::now() + Duration::from_secs(10);
         let mut tree = System.tree(root).expect("the tree reads");
-        while tree.len() < 2 && Instant::now() < deadline {
+        while tree.len() < 2 && crate::clock::now() < deadline {
             std::thread::yield_now();
             tree = System.tree(root).expect("the tree reads");
         }

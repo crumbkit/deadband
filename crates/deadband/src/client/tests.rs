@@ -782,7 +782,7 @@ fn noticed(path: &Path, go: &mpsc::Sender<()>) -> (Lease, mpsc::Receiver<String>
     let (sender, lines) = mpsc::channel();
     let sender = std::sync::Mutex::new(sender);
     let notices = Notices::new(move |line| {
-        let _ = sender.lock().expect("locks").send(line.to_owned());
+        let _ = crate::lock::take(&sender).send(line.to_owned());
     });
     match ask_noticed(path, &job(), ANSWER_WITHIN, |_, _| {}, Some(&notices)) {
         Admission::Granted(lease) => {

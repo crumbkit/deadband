@@ -21,7 +21,6 @@
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::time::Instant;
 
 use super::{Shared, State, lock};
 use crate::admit::JobId;
@@ -36,7 +35,7 @@ impl State {
         let limits = self.limits();
         let mut replies = Replies::default();
         loop {
-            let now = Instant::now();
+            let now = crate::clock::now();
             let reading = self.fresh_reading(now).copied();
             let started = self.queue.admit(reading.as_ref(), &limits, now);
             if started.is_empty() {
@@ -116,12 +115,17 @@ pub(super) fn deliver(shared: &Shared, mut replies: Replies) {
         if failed.is_empty() {
             return;
         }
-        let mut state = lock(shared);
-        for id in failed.iter().filter_map(|outgoing| outgoing.granted) {
-            state.record(id, None, None);
-        }
-        replies = state.grant();
-        drop(state);
+        // A poisoned queue lock grants nothing more, and the sampler stops
+        // the daemon.
+        replies = lock(shared).map_or_else(
+            |_| Replies::default(),
+            |mut state| {
+                for id in failed.iter().filter_map(|outgoing| outgoing.granted) {
+                    state.record(id, None, None);
+                }
+                state.grant()
+            },
+        );
         for outgoing in &failed {
             // A connection that is already closed refuses the shutdown,
             // which leaves nothing to do.

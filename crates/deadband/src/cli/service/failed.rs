@@ -15,7 +15,8 @@ pub const SERVICE_UNSUPPORTED: Code = Code::from_spelling("deadband::service::un
 /// to its own binary.
 pub const SERVICE_UNLOCATED: Code = Code::from_spelling("deadband::service::unlocated");
 
-/// The code of an install that found a file it cannot read as a plist.
+/// The code of an install or uninstall that found a file it cannot read as
+/// a plist.
 pub const SERVICE_PLIST_UNREADABLE: Code =
     Code::from_spelling("deadband::service::plist_unreadable");
 
@@ -53,7 +54,7 @@ pub enum ServiceFailed {
     /// The file at the plist's path cannot be read as a plist.
     #[failure(
         code = SERVICE_PLIST_UNREADABLE,
-        hint = "move the file away and run deadband service install again",
+        hint = "move the file away and run the deadband service command again",
         field(path = path.to_string_lossy())
     )]
     Unreadable {

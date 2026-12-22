@@ -23,7 +23,7 @@ fn process(pid: u32, cpu_ms: u64, disk_bytes: u64) -> ProcessUse {
 
 #[test]
 fn a_quiet_tree_becomes_stuck_after_the_limit() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     let tree = [process(1, 500, 100), process(2, 900, 100)];
     assert_eq!(track.observe(&tree, AFTER, at(start, 15)), None);
@@ -39,7 +39,7 @@ fn a_quiet_tree_becomes_stuck_after_the_limit() {
 
 #[test]
 fn a_tree_that_uses_a_second_of_cpu_is_not_stuck() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 15));
     // The total reaches one second at 290 s, so the timer starts again.
@@ -53,7 +53,7 @@ fn a_tree_that_uses_a_second_of_cpu_is_not_stuck() {
 
 #[test]
 fn cpu_under_a_second_leaves_a_tree_quiet() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 15));
     assert_eq!(
@@ -66,7 +66,7 @@ fn cpu_under_a_second_leaves_a_tree_quiet() {
 
 #[test]
 fn a_mebibyte_of_disk_counts_as_activity() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 15));
     track.observe(&[process(1, 0, 1024 * 1024)], AFTER, at(start, 290));
@@ -78,7 +78,7 @@ fn a_mebibyte_of_disk_counts_as_activity() {
 
 #[test]
 fn disk_under_a_mebibyte_leaves_a_tree_quiet() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 15));
     assert!(matches!(
@@ -89,7 +89,7 @@ fn disk_under_a_mebibyte_leaves_a_tree_quiet() {
 
 #[test]
 fn an_unchanged_set_of_processes_stays_quiet() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     let tree = [process(1, 0, 0), process(2, 0, 0)];
     track.observe(&tree, AFTER, at(start, 15));
@@ -101,7 +101,7 @@ fn an_unchanged_set_of_processes_stays_quiet() {
 
 #[test]
 fn a_changed_set_of_processes_counts_as_activity() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 15));
     track.observe(&[process(1, 0, 0), process(2, 0, 0)], AFTER, at(start, 290));
@@ -113,7 +113,7 @@ fn a_changed_set_of_processes_counts_as_activity() {
 
 #[test]
 fn a_child_that_exits_cannot_lower_the_total() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(
         &[process(1, 0, 0), process(2, 700, 0)],
@@ -139,7 +139,7 @@ fn a_child_that_exits_cannot_lower_the_total() {
 #[test]
 fn a_child_with_no_readable_usage_counts_as_quiet() {
     // The reader gives a child owned by another user a reading of zero.
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     let tree = [process(1, 0, 0), process(99, 0, 0)];
     track.observe(&tree, AFTER, at(start, 15));
@@ -151,7 +151,7 @@ fn a_child_with_no_readable_usage_counts_as_quiet() {
 
 #[test]
 fn a_stuck_job_is_reminded_every_ten_minutes_and_recovers() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     let tree = [process(1, 0, 0)];
     track.observe(&tree, AFTER, at(start, 15));
@@ -181,7 +181,7 @@ fn a_stuck_job_is_reminded_every_ten_minutes_and_recovers() {
 
 #[test]
 fn a_fifth_period_evicts_the_oldest() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut track = Track::new(start);
     track.observe(&[process(1, 0, 0)], AFTER, at(start, 1));
     let mut cpu = 0;

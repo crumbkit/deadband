@@ -63,6 +63,10 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
+)]
 fn skills_install_writes_the_skill_with_metadata_naming_deadband() {
     let home = Home::new("install");
 

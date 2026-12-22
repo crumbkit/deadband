@@ -17,6 +17,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - deadband keeps only the last 64 KiB of each output stream of a
   `launchctl` run, so a `launchctl` that prints without end cannot fill
   deadband's memory.
+- `deadband service uninstall` deletes the file at the plist's path only
+  when it is an XML property list, as `deadband service install` already
+  requires. Any other file there is refused with the code
+  `deadband::service::plist_unreadable` and kept, and nothing else
+  changes. Before, uninstall deleted whatever file was there. The hint of
+  that refusal now says to run the deadband service command again, rather
+  than `install`.
 
 ## [0.5.0] - 2026-12-16
 

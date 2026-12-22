@@ -1,6 +1,6 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use super::ReclaimLock;
 use crate::daemon::Log;
@@ -16,7 +16,7 @@ fn log() -> (Log, Arc<Mutex<Vec<u8>>>) {
 
 /// Returns what `written` holds as text.
 fn text(written: &Mutex<Vec<u8>>) -> String {
-    String::from_utf8_lossy(&written.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    String::from_utf8_lossy(&crate::lock::take(written)).into_owned()
 }
 
 /// Returns the permission bits of `path`.

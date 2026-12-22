@@ -21,6 +21,39 @@ checks = [
 ]
 note = "rust-toolchain.toml's `channel` names an exact Rust release. Every job in ci.yml and release.yml that builds or runs cargo runs `rustup toolchain install`, which installs the release it names, except release.yml's build job, whose `rustup target add` installs that release as it adds the target. Dependabot proposes each new release."
 
+[[binding]]
+rule = "BASE-5"
+owners = ["crates/deadband/src/clock.rs", "crates/deadband/src/files.rs"]
+checks = [
+  "clippy disallowed_methods and disallowed_macros (clippy.toml), in the `lane` job of .github/workflows/ci.yml, which refuse every entry of the base profile's clippy fragment, and Instant::elapsed and SystemTime::elapsed, in code that no `expect` of the lint covers",
+]
+note = "crates/deadband/src/clock.rs reads the monotonic clock and the wall clock, and crates/deadband/src/files.rs reads files and directories, each behind an `expect` with a BASE-5 reason. Unit tests call the same owners. An integration test that reads a file or the clock, or prints, carries an `expect` with a BASE-5 reason on its function or module, or on a module whose `expect` names the effect. deadband prints only through crumbkit's output, and opens no TCP connection. The environment, the standard streams, process starts, priority, signals and file writes keep the owners that their own rules and `expect` reasons name (BASE-6, CLI-1, PROC-1 and DUR-1)."
+
+[[binding]]
+rule = "BASE-21"
+owners = ["crates/deadband/tests/standards.rs"]
+checks = [
+  "no_production_rs_file_is_longer_than_1000_lines in crates/deadband/tests/standards.rs, which the `lane` job of .github/workflows/ci.yml runs",
+]
+note = "The test counts the lines of each `.rs` file under crates/, and skips files named `tests.rs` and the directories `tests`, `benches` and `target`. The largest production file has 401 lines."
+
+[[binding]]
+rule = "BASE-50"
+owners = ["crates/deadband/src/lock.rs"]
+checks = [
+  "clippy disallowed_methods (clippy.toml), in the `lane` job of .github/workflows/ci.yml, which refuses each std::sync lock, wait and poison-recovery method in code that no `expect` of the lint covers",
+]
+note = "crates/deadband/src/lock.rs takes and waits on every std::sync lock of deadband: the daemon's state and log, the count of running on_stuck commands, whether a `deadband run` job still runs, and a lease's seat. The daemon's state changes in several steps under one guard, so its lock turns poisoning into the typed error `Poisoned`: the thread that meets it stops, and the sampler and the watchdog stop the daemon, which launchd restarts, as the release profile's `panic = \"abort\"` already does at the panic. The other four recover a poisoned lock, because each change to their data is one step. The module's documentation says why for each lock, and its tests and the daemon's tests in crates/deadband/src/daemon/tests/alive.rs show both. The overhead benchmark's log lock in crates/deadband/tests/overhead/daemon.rs, a test crate that cannot call the library's private module, carries an `expect` with a BASE-50 reason."
+
+[[binding]]
+rule = "DUR-4"
+owners = ["crates/deadband/src/daemon/bind.rs", "crates/deadband/src/cli/service.rs"]
+checks = [
+  "bind_refuses_a_socket_that_a_daemon_answers_on, bind_refuses_while_another_daemon_holds_the_lock_even_without_its_socket and bind_refuses_a_path_that_is_not_a_socket_and_leaves_it_in_place in crates/deadband/src/daemon/tests.rs, which the `lane` job of .github/workflows/ci.yml runs",
+  "uninstall_refuses_while_another_service_command_holds_the_lock_and_keeps_the_plist, an_install_racing_an_uninstall_leaves_the_plist_only_while_launchd_has_it_loaded and uninstall_refuses_an_existing_file_that_is_not_a_plist_and_keeps_it in crates/deadband/src/cli/service/tests.rs, which the `lane` job runs",
+]
+note = "deadband removes two files. The daemon removes a socket that an ended daemon left at its path only while it holds the socket's lock file, so no other daemon owns it, and only when the path is a socket; anything else is refused and left. `deadband service uninstall` deletes the launchd plist only while it holds the service lock, and only when the file reads as an XML property list; any other file at that path is refused with a hint and kept."
+
 [[decision]]
 id = "lanes"
 requirement = """
@@ -28,7 +61,7 @@ requirement = """
 - Lane: `macos` in .github/workflows/ci.yml, on each pull request, each push to main, each run started by hand and the daily schedule at 06:43 UTC, on a macOS runner. The scheduled run includes it because the job is a case of the suite `gates` in standards.toml, which that run reports. It runs clippy on all targets and the tests, so the macOS reader of the probe, which compiles only on macOS, is compiled, linted and tested. Its budget is ten minutes, the job's timeout.
 - Lane: `overhead` in .github/workflows/ci.yml, on each pull request, each push to main and each run started by hand, on a macOS runner. It runs the ignored benchmark of crates/deadband/tests/overhead.rs on a release build, which fails when the idle daemon uses 1% of one core or 50 MB of resident memory, or the daemon's admission answer takes 5 ms at p95. It prints the client's start-up p95 too, as reported only, and never fails on it. A measure whose every attempt finds the benchmark's echo control slow, before or after it, passes and prints `not measured`; the load average decides nothing. Its budget is fifteen minutes, the job's timeout.
 - Lane: `advisories` in .github/workflows/ci.yml, daily at 06:43 UTC, on each push to main and on demand (BASE-29). Nothing waits for it.
-- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.5.0 commit, 725528da81a527b19b0bca7a61ceaf28d1b570da, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules and the suite `gates` of the artifact `compliance-results`, which the `results` job writes from the results of the `lane` and `macos` jobs with scripts/compliance-results.sh. Nothing waits for it.
+- Lane: `compliance` in .github/workflows/ci.yml, on each push to main, each run started by hand on main and the daily schedule at 06:43 UTC, so the newest finished run of ci.yml on main holds a report. It calls crumbkit/trew's reusable compliance.yml at the v0.5.0 commit, 725528da81a527b19b0bca7a61ceaf28d1b570da, which runs `trew validate` and `trew report` over standards.toml and uploads the report as the artifact `compliance`. `trew report` judges the language-version pin that standards/rust-standards.toml declares, and the crumbkit rules, the Rust standards' BASE-5, BASE-21, BASE-50 and DUR-4, and the suite `gates` of the artifact `compliance-results`, which the `results` job writes from the results of the `lane` and `macos` jobs with scripts/compliance-results.sh. Nothing waits for it.
 - Lane: `standards` in .github/workflows/ci.yml, on each pull request. It calls crumbkit/trew's reusable compliance.yml at the same commit as `compliance` with `gate: true`, which runs `trew validate` and `trew report --gate` over standards.toml and fails when a rule is failing or not_readable, such as an AGENTS.md over REPO-1's limit (repo-standards.toml). Its check is `standards / compliance`, which the ruleset requires.
 - Lane: `release` in .github/workflows/release.yml, on each pushed `v*` tag, on demand, and on a pull request that changes the workflow. It runs the advisory check (BASE-29) and the tests on Linux and macOS, builds auditable binaries (BASE-30) for aarch64-apple-darwin, x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu, and attaches them to a GitHub release only when it runs for a tag. Its budget is thirty minutes per job, the jobs' timeout.
 """

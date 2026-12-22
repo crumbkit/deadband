@@ -644,7 +644,7 @@ fn a_done_with_neither_code_nor_signal_reports_lost() {
 
 #[test]
 fn an_age_counts_the_whole_milliseconds_between_two_instants() {
-    let start = std::time::Instant::now();
+    let start = crate::clock::now();
     let later = start + std::time::Duration::from_millis(1500);
     assert_eq!(Ago::between(start, later), Ago::from_millis(1500));
     assert_eq!(Ago::between(later, start), Ago::from_millis(0));

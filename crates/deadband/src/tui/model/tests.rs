@@ -2,7 +2,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::{Absence, Axis, Gate, MAX_SAMPLES, Model, Phase, Rows, Status, WINDOW};
 use crate::admit::{Hold, Lane};
@@ -97,7 +97,7 @@ fn model() -> Model {
 /// Returns the rows of a model that has just been given `jobs`.
 fn rows_of(jobs: Vec<JobRecord>, capacity: usize) -> Rows {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(1000, jobs)), Some(1.0));
     model.rows(now, AXIS, capacity)
 }
@@ -270,7 +270,7 @@ fn rows_beyond_the_screen_keep_the_live_jobs_and_count_the_rest() {
 #[test]
 fn the_rows_that_the_daemon_left_out_count_as_unseen() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut reply = timeline(5, Vec::new());
     reply.hidden = 7;
     model.observe(now, Ok(reply), None);
@@ -280,7 +280,7 @@ fn the_rows_that_the_daemon_left_out_count_as_unseen() {
 #[test]
 fn a_hidden_count_near_the_limit_saturates() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut reply = timeline(5, vec![record("a", 10, JobState::Waiting); 2]);
     reply.hidden = usize::MAX;
     model.observe(now, Ok(reply), None);
@@ -290,7 +290,7 @@ fn a_hidden_count_near_the_limit_saturates() {
 #[test]
 fn ages_keep_growing_between_replies() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Ok(timeline(5, vec![record("a", 100, JobState::Waiting)])),
@@ -347,7 +347,7 @@ fn each_hold_maps_to_its_place_on_the_strip() {
 #[test]
 fn the_samples_read_back_by_age_and_a_gap_stays_a_gap() {
     let mut model = model();
-    let start = Instant::now();
+    let start = crate::clock::now();
     model.observe(start, Ok(timeline(1, Vec::new())), Some(2.0));
     model.observe(start + secs(1), Ok(timeline(2, Vec::new())), None);
     model.observe(start + secs(2), Ok(timeline(3, Vec::new())), Some(4.0));
@@ -362,7 +362,7 @@ fn the_samples_read_back_by_age_and_a_gap_stays_a_gap() {
 #[test]
 fn the_view_has_no_sample_before_it_opened() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(1, Vec::new())), Some(2.0));
     assert_eq!(model.load_at(now, secs(30)), None);
     assert_eq!(model.gate_at(now, secs(30)), None);
@@ -371,7 +371,7 @@ fn the_view_has_no_sample_before_it_opened() {
 #[test]
 fn a_poll_with_no_answer_leaves_no_hold_on_the_strip_but_keeps_the_load() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Err(not_running()), Some(2.0));
     assert_eq!(model.load_at(now, secs(0)), Some(2.0));
     assert_eq!(model.gate_at(now, secs(0)), None);
@@ -380,7 +380,7 @@ fn a_poll_with_no_answer_leaves_no_hold_on_the_strip_but_keeps_the_load() {
 #[test]
 fn the_view_keeps_the_last_six_hundred_samples() {
     let mut model = model();
-    let start = Instant::now();
+    let start = crate::clock::now();
     for n in 0..=u32::try_from(MAX_SAMPLES).expect("fits") {
         model.observe(
             start + secs(u64::from(n)),
@@ -406,7 +406,7 @@ fn silent() -> Unasked {
 #[test]
 fn before_any_answer_the_view_is_connecting() {
     assert_eq!(
-        model().phase(Instant::now(), 80, 16),
+        model().phase(crate::clock::now(), 80, 16),
         Phase::Connecting(None)
     );
 }
@@ -414,7 +414,7 @@ fn before_any_answer_the_view_is_connecting() {
 #[test]
 fn a_reply_makes_the_view_live() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(1, Vec::new())), None);
     assert_eq!(model.phase(now, 80, 16), Phase::Live);
 }
@@ -422,7 +422,7 @@ fn a_reply_makes_the_view_live() {
 #[test]
 fn a_terminal_one_column_too_narrow_is_too_small() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(1, Vec::new())), None);
     assert_eq!(
         model.phase(now, 79, 16),
@@ -436,7 +436,7 @@ fn a_terminal_one_column_too_narrow_is_too_small() {
 #[test]
 fn a_terminal_one_line_too_short_is_too_small() {
     assert_eq!(
-        model().phase(Instant::now(), 80, 15),
+        model().phase(crate::clock::now(), 80, 15),
         Phase::TooSmall {
             columns: 80,
             lines: 15
@@ -447,7 +447,7 @@ fn a_terminal_one_line_too_short_is_too_small() {
 #[test]
 fn no_daemon_drops_the_rows_and_says_it_is_down() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Ok(timeline(1, vec![record("a", 10, JobState::Waiting)])),
@@ -465,7 +465,7 @@ fn no_daemon_drops_the_rows_and_says_it_is_down() {
 #[test]
 fn a_daemon_that_closes_with_no_reply_may_be_older() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Err(Unasked::Closed), None);
     assert_eq!(
         model.phase(now, 80, 16),
@@ -476,7 +476,7 @@ fn a_daemon_that_closes_with_no_reply_may_be_older() {
 #[test]
 fn a_silent_daemon_keeps_the_last_rows_and_says_how_long() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Ok(timeline(1, vec![record("a", 10, JobState::Waiting)])),
@@ -496,7 +496,7 @@ fn a_silent_daemon_keeps_the_last_rows_and_says_how_long() {
 #[test]
 fn a_garbled_reply_keeps_the_last_rows_and_gives_the_reason() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Ok(timeline(1, vec![record("a", 10, JobState::Waiting)])),
@@ -522,7 +522,7 @@ fn a_garbled_reply_keeps_the_last_rows_and_gives_the_reason() {
 #[test]
 fn a_daemon_of_another_user_before_any_reply_is_connecting_with_the_reason() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     let foreign = Unasked::Foreign {
         path: PathBuf::from("/no"),
         uid: 7,
@@ -535,7 +535,7 @@ fn a_daemon_of_another_user_before_any_reply_is_connecting_with_the_reason() {
 #[test]
 fn a_silent_daemon_before_any_reply_is_connecting_with_the_reason() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Err(silent()), None);
     assert_eq!(
         model.phase(now, 80, 16),
@@ -546,7 +546,7 @@ fn a_silent_daemon_before_any_reply_is_connecting_with_the_reason() {
 #[test]
 fn a_shrinking_up_time_shows_a_restart_and_replaces_the_rows() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Ok(timeline(500, vec![record("old", 10, JobState::Waiting)])),
@@ -560,7 +560,7 @@ fn a_shrinking_up_time_shows_a_restart_and_replaces_the_rows() {
 #[test]
 fn a_growing_up_time_shows_no_restart() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(500, Vec::new())), None);
     model.observe(now + secs(1), Ok(timeline(501, Vec::new())), None);
     assert_eq!(model.restarted(), None);
@@ -569,7 +569,7 @@ fn a_growing_up_time_shows_no_restart() {
 #[test]
 fn a_restart_seen_across_a_time_with_no_daemon_still_counts() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(500, Vec::new())), None);
     model.observe(now + secs(1), Err(not_running()), None);
     model.observe(now + secs(2), Ok(timeline(1, Vec::new())), None);
@@ -579,7 +579,7 @@ fn a_restart_seen_across_a_time_with_no_daemon_still_counts() {
 #[test]
 fn the_restart_notice_goes_once_the_window_holds_only_the_new_daemon() {
     let mut model = model();
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Ok(timeline(700, Vec::new())), None);
     model.observe(now + secs(1), Ok(timeline(1, Vec::new())), None);
     model.observe(now + secs(2), Ok(timeline(600, Vec::new())), None);
@@ -604,7 +604,7 @@ fn quiet_record(label: &str, queued: u64, quiet: u64) -> JobRecord {
 
 #[test]
 fn stuck_jobs_come_before_every_other_row_however_small_the_screen() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut model = model();
     let jobs = vec![
         record("old", 500, JobState::Running { started: ago(490) }),
@@ -620,7 +620,7 @@ fn stuck_jobs_come_before_every_other_row_however_small_the_screen() {
 
 #[test]
 fn rows_with_no_stuck_job_keep_the_oldest_queued_first() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut model = model();
     let jobs = vec![
         record("young", 100, JobState::Running { started: ago(90) }),
@@ -634,7 +634,7 @@ fn rows_with_no_stuck_job_keep_the_oldest_queued_first() {
 
 #[test]
 fn a_recovered_job_does_not_count_as_stuck() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut model = model();
     let mut job = record("back", 300, JobState::Running { started: ago(300) });
     job.stuck = vec![StuckPeriod {
@@ -653,7 +653,7 @@ fn a_recovered_job_does_not_count_as_stuck() {
 
 #[test]
 fn a_stuck_job_shows_its_quiet_time() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut model = model();
     model.observe(
         now,
@@ -667,7 +667,7 @@ fn a_stuck_job_shows_its_quiet_time() {
 
 #[test]
 fn a_period_outside_the_window_draws_no_span() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut model = model();
     let mut job = record("long", 3000, JobState::Running { started: ago(3000) });
     job.stuck = vec![StuckPeriod {

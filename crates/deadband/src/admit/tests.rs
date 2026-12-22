@@ -336,7 +336,7 @@ fn each_job_gets_at_least_one_thread() {
 
 #[test]
 fn the_queue_starts_waiting_jobs_in_the_order_they_arrived() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let first = queue.push("first", Lane::Normal);
     let second = queue.push("second", Lane::Normal);
@@ -356,7 +356,7 @@ fn the_queue_starts_waiting_jobs_in_the_order_they_arrived() {
 
 #[test]
 fn a_waiting_fast_job_starts_before_the_normal_jobs_that_arrived_earlier() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let running = queue.push("running", Lane::Normal);
     assert_eq!(
@@ -380,7 +380,7 @@ fn a_waiting_fast_job_starts_before_the_normal_jobs_that_arrived_earlier() {
 
 #[test]
 fn a_waiting_normal_job_starts_when_no_fast_job_waits() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let running = queue.push("running", Lane::Fast);
     admitted(&mut queue, Some(&calm()), &limits(1, 16), now);
@@ -394,7 +394,7 @@ fn a_waiting_normal_job_starts_when_no_fast_job_waits() {
 
 #[test]
 fn the_queue_counts_each_job_started_in_the_last_minute_as_its_parallelism() {
-    let start = Instant::now();
+    let start = crate::clock::now();
     let mut queue = Queue::default();
     let busy = reading(Pressure::Normal, 9.0);
     let first = queue.push("first", Lane::Normal);
@@ -424,7 +424,7 @@ fn the_queue_counts_each_job_started_in_the_last_minute_as_its_parallelism() {
 
 #[test]
 fn a_fast_job_on_a_machine_full_of_normal_jobs_starts_at_once() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     for each in ["a", "b", "c"] {
         queue.push(each, Lane::Normal);
@@ -450,7 +450,7 @@ fn a_fast_job_on_a_machine_full_of_normal_jobs_starts_at_once() {
 
 #[test]
 fn a_normal_job_starts_when_the_fast_lane_waits_on_its_own_cap() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     for each in ["a", "b", "c"] {
         queue.push(each, Lane::Fast);
@@ -470,7 +470,7 @@ fn a_normal_job_starts_when_the_fast_lane_waits_on_its_own_cap() {
 
 #[test]
 fn a_finished_job_no_longer_adds_its_threads_to_the_load() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let busy = reading(Pressure::Normal, 9.0);
     let first = queue.push("first", Lane::Normal);
@@ -490,7 +490,7 @@ fn a_finished_job_no_longer_adds_its_threads_to_the_load() {
 
 #[test]
 fn the_queue_starts_the_next_job_when_a_running_job_is_removed() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let first = queue.push("first", Lane::Normal);
     let second = queue.push("second", Lane::Normal);
@@ -509,7 +509,7 @@ fn the_queue_starts_the_next_job_when_a_running_job_is_removed() {
 
 #[test]
 fn a_removed_waiting_job_never_starts_and_the_jobs_behind_it_move_up() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let first = queue.push("first", Lane::Normal);
     let second = queue.push("second", Lane::Normal);
@@ -527,7 +527,7 @@ fn a_removed_waiting_job_never_starts_and_the_jobs_behind_it_move_up() {
 
 #[test]
 fn the_queue_starts_one_job_under_pressure_when_nothing_runs() {
-    let now = Instant::now();
+    let now = crate::clock::now();
     let mut queue = Queue::default();
     let first = queue.push("first", Lane::Normal);
     queue.push("second", Lane::Normal);
@@ -585,7 +585,7 @@ fn each_hold_says_why_in_one_line() {
 fn removing_a_running_job_returns_when_it_started_and_its_threads() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
-    let at = Instant::now();
+    let at = crate::clock::now();
     let id = queue.push("job", Lane::Normal);
     admitted(&mut queue, None, &limits, at);
     assert_eq!(queue.remove(id), Some(("job", Some((at, Threads::new(8))))));
@@ -610,7 +610,7 @@ fn removing_a_job_the_queue_does_not_hold_returns_nothing() {
 fn a_seated_job_fills_a_place_without_waiting() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
-    let at = Instant::now();
+    let at = crate::clock::now();
     queue.seat("seated", Lane::Normal, Threads::new(8), at, &limits);
     assert_eq!(queue.running().collect::<Vec<_>>(), vec![&"seated"]);
     assert_eq!(queue.waiting().count(), 0);
@@ -624,7 +624,7 @@ fn a_seated_job_fills_a_place_without_waiting() {
 fn a_seat_past_max_jobs_holds_new_jobs_until_it_leaves() {
     let mut queue = Queue::default();
     let limits = limits(1, 16);
-    let at = Instant::now();
+    let at = crate::clock::now();
     let first = queue.seat("first", Lane::Normal, Threads::new(16), at, &limits);
     let second = queue.seat("second", Lane::Normal, Threads::new(16), at, &limits);
     assert_eq!(queue.running().count(), 2);
@@ -644,7 +644,7 @@ fn a_seat_younger_than_recent_adds_its_threads_to_the_load() {
     let mut queue = Queue::default();
     let limits = limits(8, 16);
     let busy = reading(Pressure::Normal, 14.0);
-    let at = Instant::now();
+    let at = crate::clock::now();
     queue.seat("seated", Lane::Normal, Threads::new(2), at, &limits);
     queue.push("waiting", Lane::Normal);
     let young = at + RECENT - Duration::from_secs(1);
@@ -663,7 +663,7 @@ fn a_seat_older_than_recent_adds_nothing_to_the_load() {
     let mut queue = Queue::default();
     let limits = limits(8, 16);
     let busy = reading(Pressure::Normal, 14.0);
-    let at = Instant::now();
+    let at = crate::clock::now();
     queue.seat("seated", Lane::Normal, Threads::new(2), at, &limits);
     let waiting = queue.push("waiting", Lane::Normal);
     let old = at + RECENT + Duration::from_secs(1);
@@ -678,7 +678,7 @@ fn a_seat_counts_at_most_the_threads_of_one_grant() {
     let mut queue = Queue::default();
     let limits = limits(8, 16);
     let busy = reading(Pressure::Normal, 13.0);
-    let at = Instant::now();
+    let at = crate::clock::now();
     queue.seat(
         "seated",
         Lane::Normal,
@@ -698,7 +698,7 @@ fn a_seat_counts_at_most_the_threads_of_one_grant() {
 fn seated_jobs_list_in_the_order_they_started() {
     let mut queue = Queue::default();
     let limits = limits(4, 16);
-    let at = Instant::now();
+    let at = crate::clock::now();
     queue.push("granted", Lane::Normal);
     admitted(&mut queue, None, &limits, at + Duration::from_secs(5));
     queue.seat(
@@ -719,7 +719,7 @@ fn seated_jobs_list_in_the_order_they_started() {
 fn the_running_jobs_list_their_numbers_and_when_they_started() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
-    let at = Instant::now();
+    let at = crate::clock::now();
     let id = queue.push("job", Lane::Normal);
     admitted(&mut queue, None, &limits, at);
     assert_eq!(

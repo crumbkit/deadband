@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crumbkit::Sink;
 
@@ -99,7 +99,7 @@ impl Reclaimer {
     }
 
     fn calls(&self) -> String {
-        std::fs::read_to_string(self.0.join("calls")).unwrap_or_default()
+        crate::files::read_to_string(self.0.join("calls")).unwrap_or_default()
     }
 }
 
@@ -157,9 +157,9 @@ fn start_daemon(test: &Test<Warn>, reclaimer: &Reclaimer) {
 
 /// Waits until the daemon on the test's socket answers.
 fn wait_for_daemon(test: &Test<Warn>) {
-    let deadline = Instant::now() + REPLY_WITHIN;
+    let deadline = crate::clock::now() + REPLY_WITHIN;
     while crate::client::jobs(&test.machine.socket, REPLY_WITHIN).is_err() {
-        assert!(Instant::now() < deadline, "the daemon answers");
+        assert!(crate::clock::now() < deadline, "the daemon answers");
         thread::yield_now();
     }
 }
@@ -167,14 +167,14 @@ fn wait_for_daemon(test: &Test<Warn>) {
 /// Asks for `deadband status --json` until `done` holds for its output, or
 /// fails after [`REPLY_WITHIN`].
 fn status_until(test: &Test<Warn>, done: impl Fn(&str) -> bool) -> String {
-    let deadline = Instant::now() + REPLY_WITHIN;
+    let deadline = crate::clock::now() + REPLY_WITHIN;
     loop {
         let (code, out, err) = test.run(&["status", "--json"]);
         assert_eq!(code, 0, "{err}");
         if done(&out) {
             return out;
         }
-        assert!(Instant::now() < deadline, "{out}\n{}", test.log());
+        assert!(crate::clock::now() < deadline, "{out}\n{}", test.log());
     }
 }
 

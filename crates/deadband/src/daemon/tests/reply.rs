@@ -6,13 +6,13 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::super::alive::stale_after;
 use super::super::seat::ask;
-use super::super::{SAMPLE_EVERY, Shared, WRITE_TIMEOUT, Waiter, lock};
+use super::super::{SAMPLE_EVERY, Shared, WRITE_TIMEOUT, Waiter};
 use super::timeline::{row, state};
-use super::{Client, Dial, REPLY_WITHIN, granted, job, queued, start};
+use super::{Client, Dial, REPLY_WITHIN, granted, held, job, queued, start};
 use crate::admit::{Hold, Lane};
 use crate::client::BEAT_SILENCE;
 use crate::probe::Pressure;
@@ -53,11 +53,11 @@ fn fill(ours: &UnixStream) {
 fn push_stuck(shared: &Shared, label: &str) -> UnixStream {
     let (ours, theirs) = UnixStream::pair().expect("the pair opens");
     fill(&ours);
-    lock(shared).queue.push(
+    held(shared).queue.push(
         Waiter {
             job: job(label),
             stream: ours.into(),
-            queued: Instant::now(),
+            queued: crate::clock::now(),
             arrival: None,
             ahead: 0,
         },
@@ -99,16 +99,16 @@ fn ask_stuck_on_thread(shared: &Shared, label: &str) -> (UnixStream, thread::Joi
 /// Waits until the job labelled `label` runs on `shared`. Each look takes
 /// the queue lock, which is an observable step.
 fn until_running(shared: &Shared, label: &str) {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     loop {
-        let timeline = lock(shared).timeline(Instant::now());
+        let timeline = held(shared).timeline(crate::clock::now());
         let running = timeline.jobs.iter().any(|row| {
             row.label.as_str() == label && matches!(row.state, JobState::Running { .. })
         });
         if running {
             return;
         }
-        assert!(begun.elapsed() < REPLY_WITHIN, "{timeline:?}");
+        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{timeline:?}");
     }
 }
 
@@ -124,12 +124,12 @@ fn reply_within(
 /// Reads `client` to its end, and reports whether the daemon closed it
 /// within `within`.
 fn closed_within(mut client: &UnixStream, within: Duration) -> bool {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let mut buffer = [0; 4096];
     // macOS refuses the timeout once the daemon has shut the connection
     // down, and the read then returns at once.
     let _ = client.set_read_timeout(Some(within));
-    while begun.elapsed() < within {
+    while crate::clock::since(begun) < within {
         match client.read(&mut buffer) {
             Ok(0) => return true,
             Ok(_) => {}
@@ -145,13 +145,13 @@ fn closed_within(mut client: &UnixStream, within: Duration) -> bool {
 /// [`REPLY_WITHIN`]. Each look takes the queue lock, which is an observable
 /// step.
 fn left(shared: &Shared, label: &str) -> Option<Duration> {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let mut longest = Duration::ZERO;
-    while begun.elapsed() < REPLY_WITHIN {
-        let asked = Instant::now();
-        let state = lock(shared);
-        longest = longest.max(asked.elapsed());
-        let timeline = state.timeline(Instant::now());
+    while crate::clock::since(begun) < REPLY_WITHIN {
+        let asked = crate::clock::now();
+        let state = held(shared);
+        longest = longest.max(crate::clock::since(asked));
+        let timeline = state.timeline(crate::clock::now());
         drop(state);
         let gone = timeline
             .jobs
@@ -166,16 +166,16 @@ fn left(shared: &Shared, label: &str) -> Option<Duration> {
 
 /// Returns how long taking the queue lock of `shared` took.
 fn lock_wait(shared: &Shared) -> Duration {
-    let begun = Instant::now();
-    drop(lock(shared));
-    begun.elapsed()
+    let begun = crate::clock::now();
+    drop(held(shared));
+    crate::clock::since(begun)
 }
 
 #[test]
 fn a_client_that_never_reads_its_grant_does_not_delay_the_next_grant() {
     let shared: Shared = Arc::new(Mutex::new(state(2)));
     let stuck = push_stuck(&shared, "stuck");
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let (next, serving) = ask_on_thread(&shared, "next");
     let longest = left(&shared, "stuck").expect("the stuck job leaves");
     assert!(
@@ -183,14 +183,14 @@ fn a_client_that_never_reads_its_grant_does_not_delay_the_next_grant() {
         "the queue lock waited {longest:?} while the stuck client's write timed out"
     );
     let left_for_reply = A_SAMPLE
-        .saturating_sub(begun.elapsed())
+        .saturating_sub(crate::clock::since(begun))
         .max(Duration::from_millis(1));
     let reply = reply_within(&mut BufReader::new(&next), left_for_reply);
     assert!(
         matches!(reply, Ok(Some(Reply::Granted { .. }))),
         "the next job waited more than a sample: {reply:?}"
     );
-    assert!(begun.elapsed() < A_SAMPLE);
+    assert!(crate::clock::since(begun) < A_SAMPLE);
     assert!(closed_within(&stuck, REPLY_WITHIN));
     write_line(
         &mut &next,
@@ -219,7 +219,7 @@ fn a_grant_that_cannot_be_written_frees_its_place_once_and_closes_the_connection
     let reply = reply_within(&mut reader, REPLY_WITHIN).expect("the daemon replies in time");
     assert!(matches!(reply, Some(Reply::Granted { .. })), "{reply:?}");
     drop(reader);
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = held(&shared).timeline(crate::clock::now());
     let rows = timeline
         .jobs
         .iter()
@@ -232,7 +232,7 @@ fn a_grant_that_cannot_be_written_frees_its_place_once_and_closes_the_connection
     );
     drop(next);
     serving.join().expect("the connection thread ends");
-    let timeline = lock(&shared).timeline(Instant::now());
+    let timeline = held(&shared).timeline(crate::clock::now());
     assert_eq!(timeline.jobs.len(), 2, "{timeline:?}");
 }
 
@@ -245,9 +245,9 @@ fn a_queued_reply_that_waits_on_its_client_leaves_the_queue_lock_free() {
         Ok(Some(Reply::Granted { .. }))
     ));
     let (theirs, serving) = ask_stuck_on_thread(&shared, "stuck");
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let mut longest = Duration::ZERO;
-    while !serving.is_finished() && begun.elapsed() < REPLY_WITHIN {
+    while !serving.is_finished() && crate::clock::since(begun) < REPLY_WITHIN {
         longest = longest.max(lock_wait(&shared));
     }
     assert!(longest < PROMPTLY, "the queue lock waited {longest:?}");

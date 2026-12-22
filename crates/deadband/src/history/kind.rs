@@ -9,7 +9,7 @@
 //! value, an environment variable or a path. A command line can hold a
 //! secret, so the words that the rule does not keep never reach the file.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read as _;
 use std::path::Path;
 
@@ -191,7 +191,8 @@ impl Place {
             .or_else(|| checkout.clone());
         let warm = (!warm_dirs.is_empty()).then(|| {
             warm_dirs.iter().any(|each| {
-                fs::read_dir(root.join(each)).is_ok_and(|mut entries| entries.next().is_some())
+                crate::files::read_dir(root.join(each))
+                    .is_ok_and(|mut entries| entries.next().is_some())
             })
         });
         Self {
@@ -214,7 +215,7 @@ fn final_name(path: &Path) -> Option<String> {
 /// does. The file reads `gitdir: <main>/.git/worktrees/<name>`.
 fn main_checkout(root: &Path) -> Option<String> {
     let mut text = String::new();
-    File::open(root.join(".git"))
+    crate::files::open(root.join(".git"))
         .ok()?
         .take(GIT_FILE_BYTES)
         .read_to_string(&mut text)

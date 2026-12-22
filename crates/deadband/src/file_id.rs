@@ -40,7 +40,7 @@ mod tests {
         let second = directory.join("second");
         crate::history::tests::write_file(&first, "a").expect("the file is made");
         crate::history::tests::write_file(&second, "b").expect("the file is made");
-        let file = std::fs::File::open(&first).expect("the file opens");
+        let file = crate::files::open(&first).expect("the file opens");
 
         let id = FileId::from(&file.metadata().expect("the open file has metadata"));
 

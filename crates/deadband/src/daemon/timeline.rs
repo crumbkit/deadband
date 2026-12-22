@@ -1,7 +1,7 @@
 //! What the daemon remembers of the jobs that have ended, and the reply
 //! that `deadband top` draws from them and from the queue.
 
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use super::{State, Waiter};
 use crate::admit::{JobId, Lane, Threads};
@@ -99,7 +99,7 @@ impl Waiter {
 impl State {
     /// Returns the running and waiting jobs, each with its number.
     pub(super) fn jobs(&self) -> Jobs {
-        let now = Instant::now();
+        let now = crate::clock::now();
         let listed = |id: JobId, each: &Waiter| Job {
             id: Some(id),
             ..each.job.clone()
@@ -120,7 +120,7 @@ impl State {
             reclaim: self.reclaimed.clone(),
             reclaiming: self
                 .watch
-                .reclaiming(&self.settings.reclaim, SystemTime::now())
+                .reclaiming(&self.settings.reclaim, crate::clock::wall())
                 .map(Box::new),
             stuck: self.stuck_jobs(now),
             busiest: self.stuck.busiest().cloned(),
@@ -137,7 +137,7 @@ impl State {
             return;
         };
         let tally = self.tallies.remove(&id);
-        let ended = Instant::now();
+        let ended = crate::clock::now();
         let threads = started.map(|(_, threads)| threads);
         let run = started.map(|(at, _)| at).zip(exit);
         if let (Some(recorder), Some(arrival)) = (&self.recorder, waiter.arrival) {

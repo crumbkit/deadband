@@ -58,7 +58,7 @@ fn recorder(running: bool) -> (Recorder, Arc<Mutex<Vec<u8>>>, impl Sized) {
 
 /// Returns the lines that `written` holds.
 fn logged(written: &Mutex<Vec<u8>>) -> String {
-    String::from_utf8(written.lock().expect("the log locks").clone()).expect("the log is text")
+    String::from_utf8(crate::lock::take(written).clone()).expect("the log is text")
 }
 
 #[test]

@@ -8,11 +8,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{Log, Settings, Unbound, bind, default_max_jobs, lock_path, serve};
+use super::{
+    Log, Settings, Shared, State, Unbound, bind, default_max_jobs, lock, lock_path, serve,
+};
 use crate::admit::{GIB, Hold, JobId, Lane, Threads};
 use crate::history::FILE;
 use crate::history::tests::{Scratch, handled, lines_of, write_file};
@@ -29,6 +31,11 @@ mod reply;
 mod shown;
 mod timeline;
 mod watch;
+
+/// Locks the daemon's state `shared`, which no test here has poisoned.
+fn held(shared: &Shared) -> std::sync::MutexGuard<'_, State> {
+    lock(shared).expect("no test poisons the state lock it locks")
+}
 
 /// How long a test waits for a reply that it expects.
 const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -62,7 +69,7 @@ impl Dial {
 
     /// Blocks every sample of the machine until the returned guard drops.
     fn stall(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.2.lock().expect("the gate is not poisoned")
+        crate::lock::take(&self.2)
     }
 
     /// Makes the disk's free space critically low, or not.
@@ -86,7 +93,7 @@ impl Dial {
 
 impl Probe for Dial {
     fn sample(&self) -> Result<Sample, Unreadable> {
-        drop(self.2.lock());
+        drop(crate::lock::take(&self.2));
         let memory_pressure = match self.0.load(Ordering::SeqCst) {
             0 => Pressure::Normal,
             1 => Pressure::Warn,
@@ -256,13 +263,13 @@ fn seat(path: &Path, label: &str, claimed: usize, ran_ms: u64) -> Client {
 /// Asks the daemon until `count` jobs run. A seat has no reply, and each
 /// request is an observable round trip.
 fn until_running(path: &Path, count: usize) -> Jobs {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     loop {
         let listed = jobs(path);
         if listed.running.len() == count {
             return listed;
         }
-        assert!(begun.elapsed() < REPLY_WITHIN, "{listed:?}");
+        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{listed:?}");
     }
 }
 
@@ -580,7 +587,7 @@ fn jobs_start_while_places_are_free_when_the_probe_fails_and_the_log_says_why() 
     assert_eq!(second.reply(), granted(2));
     let mut third = Client::ask(&path, "c");
     assert_eq!(third.reply(), queued(0, 2));
-    let log = String::from_utf8(log.lock().expect("the log locks").clone()).expect("UTF-8");
+    let log = String::from_utf8(crate::lock::take(&log).clone()).expect("UTF-8");
     assert_eq!(
         log,
         "deadband: deadband could not read the 1-minute load average, so each job starts once a place is free until it reads again\n"
@@ -734,7 +741,7 @@ fn recording(max_jobs: usize, directory: &Path) -> (TestSocket, Arc<Mutex<Vec<u8
 /// of `kind` are there. The writer works on its own thread and each read is
 /// an observable step.
 fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     loop {
         let lines: Vec<Value> = lines_of(&directory.join(FILE))
             .into_iter()
@@ -743,7 +750,7 @@ fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
         if lines.len() >= count {
             return lines;
         }
-        assert!(begun.elapsed() < REPLY_WITHIN, "{lines:?}");
+        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{lines:?}");
     }
 }
 
@@ -751,10 +758,10 @@ fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
 /// lines, written or lost. The writer works on its own thread and each
 /// count is an observable step.
 fn until_handled(directory: &Path, count: u64) {
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     while handled(directory) < count {
         assert!(
-            begun.elapsed() < REPLY_WITHIN,
+            crate::clock::since(begun) < REPLY_WITHIN,
             "the writer handled {} of {count} lines",
             handled(directory)
         );
@@ -806,7 +813,7 @@ fn a_job_that_exits_writes_one_line_with_each_field_of_its_run() {
     assert!(at("queued_at_ms") <= at("started_at_ms"), "{line}");
     assert!(at("started_at_ms") <= at("ended_at_ms"), "{line}");
     assert_eq!(lines_of(&scratch.path().join(FILE)).len(), 1);
-    assert!(log.lock().expect("locks").is_empty());
+    assert!(crate::lock::take(&log).is_empty());
 }
 
 #[test]
@@ -988,7 +995,7 @@ fn an_unwritable_history_still_admits_every_job_and_the_log_says_so_once() {
         .collect();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0]["label"], "d");
-    let text = String::from_utf8(log.lock().expect("locks").clone()).expect("UTF-8");
+    let text = String::from_utf8(crate::lock::take(&log).clone()).expect("UTF-8");
     let said: Vec<&str> = text.lines().collect();
     assert_eq!(said.len(), 2, "{text}");
     assert!(said[0].contains("could not write job history"), "{text}");
@@ -1004,14 +1011,14 @@ fn a_second_daemon_on_the_same_history_records_nothing_logs_one_line_and_admits_
     drop(client);
     lines_until(scratch.path(), "job", 1);
     let (second, second_log) = recording(1, scratch.path());
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let text = loop {
-        let text = String::from_utf8(second_log.lock().expect("locks").clone()).expect("UTF-8");
+        let text = String::from_utf8(crate::lock::take(&second_log).clone()).expect("UTF-8");
         if !text.is_empty() {
             break text;
         }
         assert!(
-            begun.elapsed() < REPLY_WITHIN,
+            crate::clock::since(begun) < REPLY_WITHIN,
             "the second daemon's log stayed empty"
         );
     };
@@ -1029,7 +1036,7 @@ fn a_second_daemon_on_the_same_history_records_nothing_logs_one_line_and_admits_
     assert_eq!(labels, ["a", "c"]);
     assert_eq!(text.lines().count(), 1, "{text}");
     assert!(text.contains("another daemon"), "{text}");
-    assert!(first_log.lock().expect("locks").is_empty());
+    assert!(crate::lock::take(&first_log).is_empty());
 }
 
 #[test]
@@ -1059,14 +1066,14 @@ fn a_daemon_writes_a_machine_line_at_each_interval_with_the_queue_and_the_load()
     let mut client = Client::ask(&path, "a");
     assert_eq!(client.reply(), granted(1));
     let _waiting = Client::ask(&path, "b");
-    let begun = Instant::now();
+    let begun = crate::clock::now();
     let line = loop {
         let lines = lines_until(scratch.path(), "machine", 1);
         if let Some(line) = lines.into_iter().find(|line| line["waiting"] == 1) {
             break line;
         }
         assert!(
-            begun.elapsed() < REPLY_WITHIN,
+            crate::clock::since(begun) < REPLY_WITHIN,
             "no line shows a waiting job"
         );
     };

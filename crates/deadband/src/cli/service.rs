@@ -269,7 +269,8 @@ pub fn install(
 /// # Errors
 ///
 /// Returns [`ServiceFailed`] for the step that failed. A failed bootout
-/// keeps the plist.
+/// keeps the plist. A file at the plist's path that is not a plist is
+/// refused as [`ServiceFailed::Unreadable`] before any step, and kept.
 pub fn uninstall(
     agent: Option<&LaunchAgent>,
     dry_run: bool,
@@ -280,6 +281,9 @@ pub fn uninstall(
     let home = located(agent.home.as_deref(), "the home directory")?;
     let _lock = locked(agent)?;
     let path = plist_path(home);
+    // A file at the plist's path that is not a plist is not deadband's, so
+    // uninstall refuses and changes nothing (DUR-4), as install does.
+    let plist = read_existing(&path)?;
     let mut report = Report::new(home, dry_run);
     if agent
         .launchd
@@ -302,7 +306,7 @@ pub fn uninstall(
     } else {
         report.steps.push(Step::NotLoaded);
     }
-    if path.exists() {
+    if plist.is_some() {
         if !dry_run {
             std::fs::remove_file(&path).map_err(|error| ServiceFailed::Delete {
                 path: path.clone(),
@@ -350,7 +354,7 @@ fn read_existing(path: &Path) -> Result<Option<String>, ServiceFailed> {
         path: path.to_path_buf(),
         reason,
     };
-    match std::fs::read(path) {
+    match crate::files::read(path) {
         Ok(bytes) => {
             let text = String::from_utf8(bytes)
                 .map_err(|_| unreadable("it is not UTF-8 text".to_owned()))?;

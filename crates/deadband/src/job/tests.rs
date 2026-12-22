@@ -84,7 +84,7 @@ mod ignored {
 mod forwarding {
     use std::ffi::OsString;
     use std::path::PathBuf;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use rustix::process::{Signal, getpid, kill_process};
 
@@ -101,8 +101,8 @@ mod forwarding {
     /// Sends `signal` to this process once `ready` exists, from a thread.
     fn send_when_ready(ready: PathBuf, signal: Signal) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(20);
-            while !ready.exists() && Instant::now() < deadline {
+            let deadline = crate::clock::now() + Duration::from_secs(20);
+            while !ready.exists() && crate::clock::now() < deadline {
                 std::thread::yield_now();
             }
             #[expect(
@@ -124,12 +124,12 @@ mod forwarding {
         let ready = ready_file("end");
         let sender = send_when_ready(ready.clone(), Signal::ALARM);
         let script = format!("touch {}; exec sleep 30", ready.display());
-        let started = Instant::now();
+        let started = crate::clock::now();
         let status =
             run_forwarding(&words(&["sh", "-c", &script]), &[], &[ALRM]).expect("sh starts");
         sender.join().expect("sender ends");
         assert_eq!(i32::from(exit_code(status)), 128 + ALRM);
-        assert!(started.elapsed() < Duration::from_secs(20));
+        assert!(crate::clock::since(started) < Duration::from_secs(20));
         let _ = std::fs::remove_file(ready);
     }
 
@@ -315,7 +315,7 @@ mod busiest {
 mod on_stuck {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use rustix::process::test_kill_process;
 
@@ -380,7 +380,7 @@ mod on_stuck {
     fn an_on_stuck_command_that_leaves_a_process_running_has_it_stopped_when_it_exits() {
         let background = Background::new();
         let script = format!("sleep 600 & echo $! >'{}'; exit 0", background.0.display());
-        let started = Instant::now();
+        let started = crate::clock::now();
         let ended = run(
             &sh(&script),
             Vec::new(),
@@ -390,14 +390,14 @@ mod on_stuck {
         );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            crate::clock::since(started) < Duration::from_secs(5),
             "{:?}",
-            started.elapsed()
+            crate::clock::since(started)
         );
         let pid = background.pid().expect("the command wrote its sleep's pid");
         // The sleep's new parent reaps it once crumbkit has killed it.
-        let gone = Instant::now() + Duration::from_secs(5);
-        while test_kill_process(pid).is_ok() && Instant::now() < gone {
+        let gone = crate::clock::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && crate::clock::now() < gone {
             std::thread::yield_now();
         }
         assert!(
@@ -428,8 +428,8 @@ mod on_stuck {
         );
         assert_eq!(ended.expect("sh starts"), Ended::Stopped);
         let pid = background.pid().expect("the command wrote its sleep's pid");
-        let gone = Instant::now() + Duration::from_secs(5);
-        while test_kill_process(pid).is_ok() && Instant::now() < gone {
+        let gone = crate::clock::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && crate::clock::now() < gone {
             std::thread::yield_now();
         }
         assert!(
@@ -481,7 +481,7 @@ mod reclaimer {
         }
 
         pub(super) fn pid(&self) -> Option<Pid> {
-            let text = std::fs::read_to_string(&self.0).ok()?;
+            let text = crate::files::read_to_string(&self.0).ok()?;
             Pid::from_raw(text.trim().parse().ok()?)
         }
     }

@@ -32,7 +32,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::time::Instant;
 
 use crumbkit_durable::{LockError, PathLock};
 
@@ -282,7 +281,7 @@ impl Writer {
         }
         make_state_dir(&self.directory)?;
         // A deadline that has passed tries the lock once.
-        match PathLock::acquire(&path, Instant::now()) {
+        match PathLock::acquire(&path, crate::clock::now()) {
             Ok(lock) => {
                 self.lock = Some(lock);
                 self.refused = false;

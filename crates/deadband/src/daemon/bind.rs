@@ -7,7 +7,6 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
 
 use crumbkit::{Code, Failure};
 use crumbkit_durable::{LockError, PathLock};
@@ -252,7 +251,7 @@ fn bind_private(path: &Path) -> Result<Bound, Unbound> {
         error,
     };
     // A deadline that has passed tries the lock once.
-    let lock = match PathLock::acquire(&lock_path(path), Instant::now()) {
+    let lock = match PathLock::acquire(&lock_path(path), crate::clock::now()) {
         Ok(lock) => lock,
         Err(LockError::Busy { .. }) => {
             return Err(Unbound::Running {

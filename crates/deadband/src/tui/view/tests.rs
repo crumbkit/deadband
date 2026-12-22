@@ -124,7 +124,7 @@ fn workspace_jobs() -> Vec<JobRecord> {
 /// last reply holds `jobs`, with the time of that reply.
 fn open_model(jobs: Vec<JobRecord>) -> (Model, Instant) {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now() + secs(600);
+    let now = crate::clock::now() + secs(600);
     for age in (0..=599).rev() {
         let reply = Timeline {
             up: ago(100_000 - age),
@@ -348,7 +348,7 @@ fn model_with(
     unreadable: bool,
 ) -> (Model, Instant) {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let start = Instant::now();
+    let start = crate::clock::now();
     let now = start + secs(history.seen);
     for age in (1..=history.seen).rev() {
         let reply = Timeline {
@@ -487,7 +487,7 @@ fn a_daemon_restart_matches_the_mockup() {
 fn a_terminal_too_small_matches_the_mockup() {
     let model = Model::new(NonZeroUsize::new(CORES));
     let golden = include_str!("../../../tests/golden/top/small.txt");
-    let drawn = render(&model, Instant::now(), 60, 12);
+    let drawn = render(&model, crate::clock::now(), 60, 12);
     let first_lines: Vec<_> = golden.lines().take(12).collect();
     assert_eq!(drawn.lines().collect::<Vec<_>>(), first_lines);
 }
@@ -495,7 +495,7 @@ fn a_terminal_too_small_matches_the_mockup() {
 #[test]
 fn no_daemon_says_jobs_start_at_once_and_keeps_the_load_graph() {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(
         now,
         Err(Unasked::NotRunning {
@@ -521,7 +521,7 @@ fn the_smallest_terminal_shows_every_part_of_the_screen() {
 #[test]
 fn an_older_daemon_is_named_on_the_screen() {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     model.observe(now, Err(Unasked::Closed), None);
     let text = render(&model, now, 120, 28);
     assert!(text.contains("may be older than this command"), "{text}");
@@ -551,7 +551,7 @@ fn a_silent_daemon_says_how_long_since_an_answer() {
 #[test]
 fn a_reply_says_how_many_jobs_are_not_shown() {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     let reply = Timeline {
         up: ago(50),
         jobs: all(disk_jobs()),
@@ -571,7 +571,7 @@ fn a_reply_says_how_many_jobs_are_not_shown() {
 #[test]
 fn one_job_with_no_row_reads_in_the_singular() {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     let reply = Timeline {
         up: ago(50),
         jobs: Vec::new(),
@@ -616,7 +616,7 @@ fn the_too_small_message_has_the_mockups_background() {
 #[test]
 fn a_label_cut_to_its_column_ends_in_an_ellipsis() {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     let reply = Timeline {
         up: ago(50),
         jobs: vec![waiting(&"a".repeat(30), 5)],
@@ -636,7 +636,7 @@ fn a_label_cut_to_its_column_ends_in_an_ellipsis() {
 /// Returns the text of a model whose one job has the longest state.
 fn longest_state(columns: u16, lines: u16) -> String {
     let mut model = Model::new(NonZeroUsize::new(CORES));
-    let now = Instant::now();
+    let now = crate::clock::now();
     let reply = Timeline {
         up: ago(50),
         jobs: vec![past(

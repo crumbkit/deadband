@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crumbkit::Failure as _;
 
@@ -46,13 +46,7 @@ fn state_dir(home: &Path) -> PathBuf {
 /// daemon is.
 fn answers_once_loaded(launchd: &Arc<FakeLaunchd>) -> impl FnMut(&Path) -> Option<Counts> {
     let launchd = Arc::clone(launchd);
-    move |_| {
-        launchd
-            .loaded
-            .lock()
-            .expect("the loaded lock")
-            .then(Counts::default)
-    }
+    move |_| crate::lock::take(&launchd.loaded).then(Counts::default)
 }
 
 fn plist_path(home: &Path) -> PathBuf {
@@ -169,7 +163,7 @@ fn a_fresh_install_writes_the_plist_and_loads_the_agent() {
     .expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("written"),
+        crate::files::read_to_string(plist_path(&home)).expect("written"),
         rendered(&home)
     );
     assert_eq!(
@@ -196,7 +190,7 @@ fn an_install_whose_daemon_never_answers_says_so_and_names_the_log() {
         "{}",
         text(&report)
     );
-    let calls = launchd.calls.lock().expect("the calls lock").clone();
+    let calls = crate::lock::take(&launchd.calls).clone();
     assert!(calls.iter().any(|call| call == "pause"), "{calls:?}");
 }
 
@@ -436,7 +430,7 @@ fn a_changed_plist_with_no_jobs_reloads_the_agent() {
     .expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("written"),
+        crate::files::read_to_string(plist_path(&home)).expect("written"),
         rendered(&home)
     );
     assert_eq!(
@@ -464,7 +458,7 @@ fn a_changed_plist_with_jobs_keeps_the_old_plist_and_leaves_the_running_daemon_a
     let report = install(Some(&agent(&home, &launchd)), &PLAIN, |_| Some(TWO)).expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("kept"),
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
         OLD
     );
     assert!(launchd.changes().is_empty(), "{:?}", launchd.changes());
@@ -485,7 +479,7 @@ fn a_rerun_after_jobs_held_the_reload_reloads_once_the_daemon_is_idle() {
     install(Some(&agent), &PLAIN, |_| Some(Counts::default())).expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("written"),
+        crate::files::read_to_string(plist_path(&home)).expect("written"),
         rendered(&home)
     );
     assert_eq!(
@@ -549,7 +543,7 @@ fn a_failed_bootout_during_install_keeps_the_old_plist_so_a_rerun_reloads() {
         "{refused:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("kept"),
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
         OLD
     );
     let launchd = Arc::new(FakeLaunchd::new(true));
@@ -599,7 +593,7 @@ fn a_reload_waits_until_launchd_has_unloaded_the_old_daemon_before_bootstrap() {
     })
     .expect("installs");
 
-    let calls = launchd.calls.lock().expect("the calls lock").clone();
+    let calls = crate::lock::take(&launchd.calls).clone();
     let pauses = calls.iter().filter(|call| call.as_str() == "pause").count();
     assert_eq!(pauses, 3, "{calls:?}");
     assert!(
@@ -667,7 +661,26 @@ fn install_refuses_an_existing_file_that_is_not_a_plist_and_writes_nothing() {
         "{refused:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("kept"),
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
+        "not a plist\n"
+    );
+    assert!(launchd.changes().is_empty(), "{:?}", launchd.changes());
+}
+
+#[test]
+fn uninstall_refuses_an_existing_file_that_is_not_a_plist_and_keeps_it() {
+    let home = TestHome::new();
+    write_plist(&home, "not a plist\n");
+    let launchd = Arc::new(FakeLaunchd::new(true));
+
+    let refused = uninstall(Some(&agent(&home, &launchd)), false, None, &[]);
+
+    assert!(
+        matches!(refused, Err(ServiceFailed::Unreadable { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
         "not a plist\n"
     );
     assert!(launchd.changes().is_empty(), "{:?}", launchd.changes());
@@ -798,7 +811,7 @@ fn a_loaded_agent_whose_daemon_does_not_answer_holds_the_reload_and_keeps_the_ol
     let report = install(Some(&agent(&home, &launchd)), &PLAIN, |_| None).expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("kept"),
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
         OLD
     );
     assert!(launchd.changes().is_empty(), "{:?}", launchd.changes());
@@ -825,7 +838,7 @@ fn a_reload_whose_old_daemon_outlasts_the_polls_fails_at_bootstrap_after_fifty_p
         matches!(refused, Err(ServiceFailed::Launchctl(_))),
         "{refused:?}"
     );
-    let calls = launchd.calls.lock().expect("the calls lock").clone();
+    let calls = crate::lock::take(&launchd.calls).clone();
     let pauses = calls.iter().filter(|call| call.as_str() == "pause").count();
     assert_eq!(pauses, 50, "{calls:?}");
 }
@@ -945,13 +958,13 @@ fn a_write_that_fails_after_bootout_leaves_the_old_plist_not_loaded_and_a_rerun_
         "{refused:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("kept"),
+        crate::files::read_to_string(plist_path(&home)).expect("kept"),
         OLD
     );
     assert_eq!(state(&agent), Some(DaemonState::NotLoaded));
     install(Some(&agent), &PLAIN, |_| Some(Counts::default())).expect("installs");
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("written"),
+        crate::files::read_to_string(plist_path(&home)).expect("written"),
         rendered(&home)
     );
 }
@@ -1017,13 +1030,13 @@ fn the_counts_line_of_a_dry_run_says_what_would_happen() {
 /// and returns the lock, which holds until it drops.
 fn hold_lock(home: &Path) -> crumbkit_durable::PathLock {
     std::fs::create_dir_all(state_dir(home)).expect("the state directory is made");
-    crumbkit_durable::PathLock::acquire(&state_dir(home).join(LOCK_FILE), Instant::now())
+    crumbkit_durable::PathLock::acquire(&state_dir(home).join(LOCK_FILE), crate::clock::now())
         .expect("the lock is free")
 }
 
 /// Returns how many times `launchd` paused.
 fn pauses(launchd: &FakeLaunchd) -> usize {
-    let calls = launchd.calls.lock().expect("the calls lock");
+    let calls = crate::lock::take(&launchd.calls);
     calls.iter().filter(|call| *call == "pause").count()
 }
 
@@ -1051,7 +1064,7 @@ fn install_refuses_while_another_service_command_holds_the_lock_and_changes_noth
         other => panic!("install was not refused as locked: {other:?}"),
     }
     assert!(!plist_path(&home).exists());
-    let calls = launchd.calls.lock().expect("the calls lock").clone();
+    let calls = crate::lock::take(&launchd.calls).clone();
     assert_eq!(
         calls,
         vec!["pause"; (LOCK_WITHIN.as_millis() / crate::job::launchd::PAUSE.as_millis()) as usize],
@@ -1074,7 +1087,7 @@ fn uninstall_refuses_while_another_service_command_holds_the_lock_and_keeps_the_
     );
     assert!(plist_path(&home).exists());
     assert!(launchd.changes().is_empty(), "{:?}", launchd.changes());
-    assert!(*launchd.loaded.lock().expect("the loaded lock"));
+    assert!(*crate::lock::take(&launchd.loaded));
 }
 
 #[test]
@@ -1108,7 +1121,7 @@ fn a_service_command_waits_for_the_lock_and_takes_it_once_the_holder_finishes() 
     let mut held = Some(hold_lock(&home));
     let mut waited = 0;
 
-    let lock = hold(&state_dir(&home), Instant::now, || {
+    let lock = hold(&state_dir(&home), crate::clock::now, || {
         waited += 1;
         if waited == 3 {
             held = None;
@@ -1129,7 +1142,7 @@ fn a_service_command_makes_an_open_state_directory_private() {
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755))
         .expect("the mode changes");
 
-    let lock = hold(&state, Instant::now, || {});
+    let lock = hold(&state, crate::clock::now, || {});
 
     assert!(lock.is_ok(), "{lock:?}");
     let mode = std::fs::metadata(&state)
@@ -1183,7 +1196,7 @@ fn two_concurrent_installs_load_the_agent_once_and_leave_the_rendered_plist() {
             .count();
         assert_eq!(bootstraps, 1, "{:?}", launchd.changes());
         assert_eq!(
-            std::fs::read_to_string(plist_path(&home)).expect("written"),
+            crate::files::read_to_string(plist_path(&home)).expect("written"),
             rendered(&home)
         );
     }
@@ -1219,7 +1232,7 @@ fn an_install_racing_an_uninstall_leaves_the_plist_only_while_launchd_has_it_loa
             "{uninstalled:?}"
         );
         let plist = plist_path(&home).exists();
-        let still_loaded = *launchd.loaded.lock().expect("the loaded lock");
+        let still_loaded = *crate::lock::take(&launchd.loaded);
         assert_eq!(
             plist,
             still_loaded,
@@ -1303,7 +1316,7 @@ fn an_install_over_a_plist_that_keeps_every_daemon_alive_rewrites_it() {
     .expect("installs");
 
     assert_eq!(
-        std::fs::read_to_string(plist_path(&home)).expect("written"),
+        crate::files::read_to_string(plist_path(&home)).expect("written"),
         rendered(&home)
     );
     assert_eq!(

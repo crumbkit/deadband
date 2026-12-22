@@ -2,7 +2,7 @@
 //! stuck, and stops the commands that still run when the daemon stops
 //! serving.
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crumbkit_process::Cancel;
@@ -46,10 +46,10 @@ struct Running {
 }
 
 impl Running {
-    /// Locks the count. A thread that panicked while it held the lock left
-    /// a whole number, because each change to it is one step.
+    /// Locks the count through crates/deadband/src/lock.rs, which says why
+    /// a poisoned lock is recovered.
     fn count(&self) -> MutexGuard<'_, usize> {
-        self.count.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::lock::take(&self.count)
     }
 }
 
@@ -87,10 +87,12 @@ impl Drop for Stopper {
     fn drop(&mut self) {
         self.0.cancel.cancel();
         let count = self.0.count();
-        let _ = self
-            .0
-            .ended
-            .wait_timeout_while(count, STOP_WITHIN, |count| *count > 0);
+        drop(crate::lock::wait_timeout_while(
+            &self.0.ended,
+            count,
+            STOP_WITHIN,
+            |count| *count > 0,
+        ));
     }
 }
 
@@ -208,7 +210,7 @@ mod tests {
         crate::spawn::refuse("deadband-on-stuck");
         hooks.run("cargo", Duration::from_secs(300), None);
         crate::spawn::allow();
-        let text = String::from_utf8(written.lock().expect("the log").clone()).expect("UTF-8");
+        let text = String::from_utf8(crate::lock::take(&written).clone()).expect("UTF-8");
         assert_eq!(text.lines().count(), 1, "{text}");
         assert!(text.contains("could not start"), "{text}");
         assert_eq!(*hooks.running.count(), 0);

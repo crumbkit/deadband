@@ -1,5 +1,6 @@
-//! The daemon ends when its socket file is gone or replaced or when its
-//! sampler panics, and it admits on a reading that has gone stale. It
+//! The daemon ends when its socket file is gone or replaced, when its
+//! sampler panics, or when a thread panicked while it held the state lock
+//! (BASE-50), and it admits on a reading that has gone stale. It
 //! writes no log line with the queue lock held, and it empties a standard
 //! error file that has grown past its limit.
 
@@ -10,14 +11,14 @@ use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::super::alive::{Ending, LOG_LIMIT, age, standard_error_as, trim};
-use super::super::{Log, Settings, Shared, bind, lock, serve};
+use super::super::{Log, Settings, Shared, bind, sample, serve};
 use super::timeline::shared;
-use super::{CORES, Client, Dial, REPLY_WITHIN, SAMPLE_EVERY, granted, jobs, start};
+use super::{CORES, Client, Dial, REPLY_WITHIN, SAMPLE_EVERY, granted, held, jobs, start};
 use crate::admit::Hold;
 use crate::history::Recorder;
 use crate::history::tests::Scratch;
@@ -290,6 +291,104 @@ fn a_daemon_stops_serving_when_its_sampler_panics() {
     assert!(ended(&ends).to_string().contains("sampler"));
 }
 
+/// Panics on a thread of its own while it holds the state lock of
+/// `shared`, which leaves the lock poisoned.
+fn poison(shared: &Shared) {
+    let held = Arc::clone(shared);
+    let panicked = thread::spawn(move || {
+        let _state = crate::lock::take(&*held);
+        panic!("the test panics while it holds the state lock");
+    })
+    .join();
+    assert!(panicked.is_err(), "the test thread panicked");
+}
+
+/// Runs `thread` on its own thread with the state `shared` and a new
+/// ending, and returns the reason the ending sends, or `None` when it
+/// sends none within [`REPLY_WITHIN`].
+fn ending_of(
+    shared: &Shared,
+    thread: impl FnOnce(Shared, Receiver<()>, Log, Ending) + Send + 'static,
+) -> Option<String> {
+    let path = socket_path();
+    let listener = UnixListener::bind(&*path).expect("the test socket binds");
+    let (reason, ends) = mpsc::channel();
+    let ending = Ending::new(&listener, None, reason);
+    let (stop, stopped) = mpsc::channel::<()>();
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let shared = Arc::clone(shared);
+    thread::spawn(move || thread(shared, stopped, log, ending));
+    let ended = ends.recv_timeout(REPLY_WITHIN).ok();
+    drop(stop);
+    ended
+}
+
+#[test]
+fn the_sampler_stops_the_daemon_when_a_thread_panicked_while_it_held_the_state_lock() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    poison(&shared);
+    let reason = ending_of(&shared, |shared, stopped, log, ending| {
+        sample(
+            &shared,
+            &Dial::new(Pressure::Normal),
+            &stopped,
+            &log,
+            ending,
+        );
+    });
+    let reason = reason.expect("the sampler stops the daemon");
+    assert!(reason.contains("state"), "{reason}");
+}
+
+#[test]
+fn the_watchdog_stops_the_daemon_when_a_thread_panicked_while_it_held_the_state_lock() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    poison(&shared);
+    let reason = ending_of(&shared, |shared, stopped, log, ending| {
+        age(&shared, &stopped, &log, ending);
+    });
+    let reason = reason.expect("the watchdog stops the daemon");
+    assert!(reason.contains("state"), "{reason}");
+}
+
+#[test]
+fn the_sampler_keeps_serving_while_the_state_lock_is_whole() {
+    let shared = shared(2);
+    held(&shared).settings.sample_every = SAMPLE_EVERY;
+    let path = socket_path();
+    let listener = UnixListener::bind(&*path).expect("the test socket binds");
+    let (reason, ends) = mpsc::channel::<String>();
+    let ending = Ending::new(&listener, None, reason);
+    let (stop, stopped) = mpsc::channel::<()>();
+    let (sampled, samples) = mpsc::channel();
+    let sampler = Arc::clone(&shared);
+    let sampling = thread::spawn(move || {
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        sample(
+            &sampler,
+            &Tells(Dial::new(Pressure::Normal), sampled),
+            &stopped,
+            &log,
+            ending,
+        );
+    });
+    for _ in 0..3 {
+        samples
+            .recv_timeout(REPLY_WITHIN)
+            .expect("the sampler samples");
+    }
+    assert!(
+        ends.try_recv().is_err(),
+        "the sampler sent no reason to stop"
+    );
+    drop(stop);
+    sampling
+        .join()
+        .expect("the sampler returns when it is stopped");
+}
+
 #[test]
 fn a_job_starts_when_the_sampler_stalls_and_its_last_reading_holds_the_job() {
     let dial = Dial::new(Pressure::Normal);
@@ -343,7 +442,7 @@ impl Write for Lines {
             let held = self
                 .queue
                 .as_ref()
-                .is_some_and(|queue| queue.try_lock().is_err());
+                .is_some_and(|queue| crate::lock::is_held(queue));
             let _ = self
                 .sent
                 .send((String::from_utf8_lossy(&line).into_owned(), held));
@@ -359,9 +458,9 @@ impl Write for Lines {
 /// Waits for the first line of `lines` that contains `text`, and returns
 /// whether the queue lock was held when it was written.
 fn line_with(lines: &Receiver<(String, bool)>, text: &str) -> bool {
-    let until = Instant::now() + REPLY_WITHIN;
+    let until = crate::clock::now() + REPLY_WITHIN;
     loop {
-        let left = until.saturating_duration_since(Instant::now());
+        let left = until.saturating_duration_since(crate::clock::now());
         let (line, held) = lines
             .recv_timeout(left)
             .unwrap_or_else(|_| panic!("the log says {text:?}"));
@@ -386,17 +485,16 @@ struct Gate(Arc<(Mutex<GateState>, Condvar)>);
 impl Gate {
     fn set(&self, closed: bool) {
         let (state, changed) = &*self.0;
-        state.lock().unwrap_or_else(PoisonError::into_inner).closed = closed;
+        crate::lock::take(state).closed = closed;
         changed.notify_all();
     }
 
     /// Reports whether a write waits at the closed gate within `within`.
     fn holds_a_write(&self, within: Duration) -> bool {
         let (state, changed) = &*self.0;
-        let state = state.lock().unwrap_or_else(PoisonError::into_inner);
-        let (state, _) = changed
-            .wait_timeout_while(state, within, |state| state.waiting == 0)
-            .unwrap_or_else(PoisonError::into_inner);
+        let state = crate::lock::take(state);
+        let state =
+            crate::lock::wait_timeout_while(changed, state, within, |state| state.waiting == 0);
         state.waiting > 0
     }
 }
@@ -407,11 +505,11 @@ struct Gated(Gate);
 impl Write for Gated {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let (state, changed) = &*self.0.0;
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = crate::lock::take(state);
         state.waiting += 1;
         changed.notify_all();
         while state.closed {
-            state = changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            state = crate::lock::wait(changed, state);
         }
         state.waiting -= 1;
         Ok(buf.len())
@@ -449,11 +547,11 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
     let (recorder, writer_end) = Recorder::channel(1, Arc::clone(&log));
     drop(writer_end);
     {
-        let mut state = lock(&shared);
+        let mut state = held(&shared);
         state.settings.sample_every = SAMPLE_EVERY;
         state.settings.machine_every = Duration::ZERO;
         state.recorder = Some(recorder);
-        state.write_machine(Instant::now());
+        state.write_machine(crate::clock::now());
     }
     let path = socket_path();
     let listener = UnixListener::bind(&*path).expect("the test socket binds");
@@ -517,8 +615,10 @@ fn a_standard_error_file_at_the_limit_is_left_alone() {
     let _ends = serving_logged(&path, Dial::new(Pressure::Normal), None, log, Some(file));
     let _ = jobs(&path);
     // Two alive checks pass in this time, at 60 samples of 10 ms each.
-    let quiet = Instant::now() + Duration::from_millis(1500);
-    while let Ok((line, _)) = lines.recv_timeout(quiet.saturating_duration_since(Instant::now())) {
+    let quiet = crate::clock::now() + Duration::from_millis(1500);
+    while let Ok((line, _)) =
+        lines.recv_timeout(quiet.saturating_duration_since(crate::clock::now()))
+    {
         assert!(!line.contains("emptied"), "{line}");
     }
     assert_eq!(other.metadata().expect("the file reads").len(), LOG_LIMIT);

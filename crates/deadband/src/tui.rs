@@ -9,7 +9,7 @@ use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use clap::CommandFactory as _;
 use crumbkit::{Call, Code, Failure, Recovery, RenderCall as _};
@@ -120,7 +120,7 @@ fn tick(
 ) {
     let polled = client::timeline(socket, within);
     let load = probe.sample().ok().map(|sample| sample.load_1m);
-    model.observe(Instant::now(), polled, load);
+    model.observe(crate::clock::now(), polled, load);
     model.note_disk(home.and_then(|home| probe.disk(home).ok()));
 }
 
@@ -150,12 +150,12 @@ fn watch<P: Probe>(
     machine: &Machine<P>,
 ) -> io::Result<u8> {
     loop {
-        let next = Instant::now() + POLL_EVERY;
+        let next = crate::clock::now() + POLL_EVERY;
         let home = machine.environment.home.as_deref();
         tick(model, &machine.socket, home, &machine.probe, POLL_WITHIN);
-        screen.draw(|frame| view::draw(frame.buffer_mut(), model, Instant::now()))?;
+        screen.draw(|frame| view::draw(frame.buffer_mut(), model, crate::clock::now()))?;
         loop {
-            let wait = next.saturating_duration_since(Instant::now());
+            let wait = next.saturating_duration_since(crate::clock::now());
             if wait.is_zero() || !event::poll(wait)? {
                 break;
             }
@@ -164,7 +164,7 @@ fn watch<P: Probe>(
                 return Ok(code);
             }
             if matches!(event, Event::Resize(..)) {
-                screen.draw(|frame| view::draw(frame.buffer_mut(), model, Instant::now()))?;
+                screen.draw(|frame| view::draw(frame.buffer_mut(), model, crate::clock::now()))?;
             }
         }
     }

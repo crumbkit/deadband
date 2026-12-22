@@ -124,7 +124,7 @@ fn ask_waiting(
         }
         // No daemon kept the job in time, so it starts, and the line says
         // the connection that queued it closed.
-        if lost.is_some_and(|at| at.elapsed() >= waits.reask) {
+        if lost.is_some_and(|at| crate::clock::since(at) >= waits.reask) {
             return Admission::Open(Unasked::Closed);
         }
         pause();
@@ -163,7 +163,7 @@ fn try_ask(
             let silence = beats.then_some(waits.silence);
             match wait_for_grant(&mut reader, silence, lost) {
                 Err(Unasked::Closed) => {
-                    lost.get_or_insert_with(Instant::now);
+                    lost.get_or_insert_with(crate::clock::now);
                     return Err(Unasked::Closed);
                 }
                 waited => waited?,
@@ -185,7 +185,7 @@ fn wait_for_grant(
     lost: &mut Option<Instant>,
 ) -> Result<Threads, Unasked> {
     loop {
-        reader.get_mut().at = silence.map(|silence| Instant::now() + silence);
+        reader.get_mut().at = silence.map(|silence| crate::clock::now() + silence);
         match reply(reader, silence.unwrap_or_default()) {
             Ok(Reply::Granted { threads }) => return Ok(threads),
             Ok(Reply::Beat) => *lost = None,

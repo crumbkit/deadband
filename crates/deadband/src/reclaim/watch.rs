@@ -141,7 +141,7 @@ impl Watch {
         } else {
             return None;
         };
-        self.running = Some((resource, SystemTime::now()));
+        self.running = Some((resource, crate::clock::wall()));
         Some(resource)
     }
 

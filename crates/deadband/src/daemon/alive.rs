@@ -4,8 +4,9 @@
 //! A daemon whose socket file is gone or replaced serves nobody, so it
 //! stops and launchd starts a new one. A daemon whose lock file is gone or
 //! replaced no longer keeps a second daemon off its socket, so it stops for
-//! the same reason. A daemon whose sampler panicked, or that the operating
-//! system refuses a thread it needs, grants nobody, so it stops too. A
+//! the same reason. A daemon whose sampler panicked, whose state lock a
+//! thread panicked while it held, or that the operating system refuses a
+//! thread it needs, grants nobody, so it stops too. A
 //! client whose daemon stops starts its job at once. The watchdog here also
 //! beats to the waiting clients that asked for beats.
 //!
@@ -32,6 +33,7 @@ use super::reply::{Replies, deliver};
 use super::{Log, Shared, State, lock, note};
 use crate::admit::Reading;
 use crate::file_id::FileId;
+use crate::lock::Poisoned;
 use crate::reclaim::ShownAge;
 
 impl State {
@@ -61,18 +63,23 @@ impl State {
 /// Only the decisions and the grants happen under the queue lock. The file
 /// checks and the log lines come after the lock is released, so a log that
 /// blocks, such as a stopped terminal, never holds the queue up.
+///
+/// A poisoned state lock sends its reason through `ending` and returns.
 pub(super) fn age(shared: &Shared, stopped: &Receiver<()>, log: &Log, ending: Ending) {
-    let (every, recorder) = {
-        let state = lock(shared);
+    let Ok((every, recorder)) = lock(shared).map(|state| {
         (
             stale_after(state.settings.sample_every),
             state.recorder.clone(),
         )
+    }) else {
+        return ending.poisoned();
     };
     while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
-        let mut state = lock(shared);
+        let Ok(mut state) = lock(shared) else {
+            return ending.poisoned();
+        };
         let mut replies = Replies::default();
-        let stale = state.stale(Instant::now());
+        let stale = state.stale(crate::clock::now());
         let first_stale = stale && !state.stale_noted;
         if stale {
             state.stale_noted = true;
@@ -272,6 +279,14 @@ impl Ending {
             "the {gone} is gone or replaced, so the daemon stops serving"
         ));
         true
+    }
+
+    /// Sends the reason when a thread panicked while it held the state
+    /// lock, which crates/deadband/src/lock.rs says the daemon cannot use.
+    pub(super) fn poisoned(&self) {
+        let _ = self.reason.send(format!(
+            "the daemon's state lock is poisoned: {Poisoned}, so the daemon stops serving"
+        ));
     }
 }
 
