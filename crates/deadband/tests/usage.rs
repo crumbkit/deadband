@@ -266,6 +266,106 @@ fn values_planted_in_the_arguments_the_environment_and_after_run_dashes_never_re
     }
 }
 
+/// Returns each command of deadband, as the words after `deadband`, that
+/// takes a positional word before any `--`, as `commands list` lists it.
+fn positional_commands(state: &State) -> Vec<Vec<String>> {
+    let output = state.run(&[
+        "commands",
+        "list",
+        "--json",
+        "--full",
+        "--all",
+        "--no-input",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let listing: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    listing["data"]
+        .as_array()
+        .expect("a list of commands")
+        .iter()
+        .filter(|command| {
+            command["arguments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|argument| {
+                    !argument["name"].as_str().unwrap_or("-").starts_with('-')
+                        && argument["after_double_dash"] != true
+                })
+        })
+        .map(|command| {
+            let path = command["path"].as_str().expect("a path");
+            path.split(' ').skip(1).map(str::to_owned).collect()
+        })
+        .collect()
+}
+
+/// Writes an executable script whose path holds PLANTED, which prints its
+/// arguments, and returns its path.
+fn planted_program(state: &State) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = state.root.join(PLANTED);
+    std::fs::create_dir_all(&directory).expect("the folder is made");
+    let program = directory.join("PLANTED-job");
+    std::fs::write(&program, "#!/bin/sh\necho \"$@\"\n").expect("the script is written");
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+        .expect("the script is executable");
+    program.to_str().expect("a UTF-8 path").to_owned()
+}
+
+#[test]
+fn planted_positional_words_run_words_and_unknown_names_never_reach_the_log() {
+    let state = State::new("words");
+    let commands = positional_commands(&state);
+    assert!(
+        commands.iter().any(|words| words == &["schemas", "show"]),
+        "{commands:?}"
+    );
+    let program = planted_program(&state);
+    let mut runs: Vec<Vec<String>> = commands
+        .into_iter()
+        .map(|mut words| {
+            words.extend([PLANTED.to_owned(), format!("{PLANTED}-2")]);
+            words
+        })
+        .collect();
+    // Every word after `run --` is planted: the program's path, which a
+    // folder named PLANTED holds, and each of its arguments, and a program
+    // that is not found.
+    for job in [
+        vec![program, PLANTED.to_owned(), format!("--{PLANTED}=x")],
+        vec![format!("{PLANTED}-missing"), PLANTED.to_owned()],
+    ] {
+        runs.push(
+            ["run", "--"]
+                .into_iter()
+                .map(str::to_owned)
+                .chain(job)
+                .collect(),
+        );
+    }
+    for unknown in [
+        &[PLANTED][..],
+        &["self", PLANTED],
+        &["service", PLANTED],
+        &["status", "--PLANTED"],
+        &["commands", "list", "--PLANTED=PLANTED"],
+        &["run", "--PLANTED", "--", "true"],
+    ] {
+        runs.push(unknown.iter().map(|word| (*word).to_owned()).collect());
+    }
+    for args in &runs {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let _ = planted(&state, &args);
+    }
+    let lines = state.lines();
+    // The listing that found the commands is the first line.
+    assert_eq!(lines.len(), runs.len() + 1, "{runs:?}: {lines:?}");
+    for line in &lines {
+        assert!(!line.contains(PLANTED), "{line}");
+    }
+}
+
 #[test]
 fn each_self_command_exits_with_0_as_json_without_input() {
     let state = State::new("self");
