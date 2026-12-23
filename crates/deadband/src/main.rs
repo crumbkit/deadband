@@ -16,6 +16,16 @@ fn main() -> ExitCode {
     if let Some(code) = crumbkit::complete(<deadband::cli::Cli as clap::CommandFactory>::command) {
         return code;
     }
+    // The guard writes this run's line to deadband's usage log when `main`
+    // returns, after deadband's output is flushed. The line records the
+    // run's shape and never a value the caller typed, such as the words
+    // after `deadband run --`. `start_under` takes no signal, because while
+    // its job runs `deadband run` passes each signal it receives on to the
+    // job, waits for the job and returns the job's status from `main`, and
+    // the guard then writes the line. A signal at any other time, such as
+    // while `run` waits to be admitted, takes its default action and leaves
+    // no line, so the function that writes an interrupted line is not kept.
+    let _log = crumbkit_usage::start_under(|_write| {});
     #[expect(
         clippy::disallowed_methods,
         reason = "the entry point reads the environment once, for the variables that deadband::socket::VARIABLES lists"

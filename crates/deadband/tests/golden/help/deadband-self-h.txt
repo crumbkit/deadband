@@ -1,0 +1,14 @@
+Review deadband's own use from its usage log
+
+Usage: deadband self [OPTIONS] <COMMAND>
+
+Commands:
+  usage    Report the patterns in deadband's usage log where callers waste effort
+  figures  Work with the figures of each command in deadband's usage log
+  runs     Work with each run in deadband's usage log
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `deadband self --help` describes them.
+Next: deadband self <COMMAND> -h

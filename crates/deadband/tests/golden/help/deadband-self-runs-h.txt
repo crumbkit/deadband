@@ -1,0 +1,13 @@
+Work with each run in deadband's usage log
+
+Usage: deadband self runs [OPTIONS] <COMMAND>
+
+Commands:
+  list    List each run in deadband's usage log, grouped by session
+  export  Print the records of deadband's usage log after a run, oldest first
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `deadband self runs --help` describes them.
+Next: deadband self runs <COMMAND> -h

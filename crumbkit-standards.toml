@@ -6,12 +6,12 @@
 # this table and the index together.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.6.10", commit = "8b4a1cf08305bd0d831356bd6d32a12a1e601ab1" }
+standards = { version = "0.6.16", commit = "b514cabb69a00712cfe6fa0ef389aac39b3ebe06" }
 
 # crates/deadband/Cargo.toml names crumbkit, crumbkit-durable,
-# crumbkit-process and crumbkit-skills, and crumbkit-test as a
-# dev-dependency, which the crumbkit profile covers (KIT-7).
-profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills"]
+# crumbkit-process, crumbkit-skills and crumbkit-usage, and crumbkit-test as
+# a dev-dependency, which the crumbkit profile covers (KIT-7).
+profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills", "crumbkit-usage"]
 
 # One binding for each rule of the adopted profiles, so `trew report` lists
 # each rule with where deadband meets it. CI's `lane` job judges every rule
@@ -61,7 +61,25 @@ note = "One Suite holds every check's inputs, and each opt-out is an Allow, an U
 rule = "KIT-7"
 owners = ["crumbkit-standards.toml", "crates/deadband/Cargo.toml"]
 checks = ["crates/deadband/tests/standards.rs compares `profiles` with the crumbkit crates with a profile that `cargo metadata --format-version 1 --no-deps` lists as normal or build dependencies, and requires a binding for each rule of the adopted profiles"]
-note = "profiles names crumbkit, crumbkit-durable, crumbkit-process and crumbkit-skills, the crumbkit crates with a profile that deadband's package names."
+note = "profiles names crumbkit, crumbkit-durable, crumbkit-process, crumbkit-skills and crumbkit-usage, the crumbkit crates with a profile that deadband's package names."
+
+[[binding]]
+rule = "KIT-8"
+owners = ["crates/deadband/src/main.rs"]
+checks = ["one_run_leaves_exactly_one_line in crates/deadband/tests/usage.rs, which runs the built binary with a temporary XDG_STATE_HOME and finds one line"]
+note = "deadband's one binary keeps a crumbkit-usage log: main.rs starts it before parsing. The log is $XDG_STATE_HOME/deadband/usage.jsonl, and DEADBAND_USAGE_LOG=off turns it off, which the_off_switch_creates_no_directory checks."
+
+[[binding]]
+rule = "KIT-USE-1"
+owners = ["crates/deadband/src/main.rs"]
+checks = ["review of main.rs, which calls crumbkit_usage::start_under after crumbkit::complete and before deadband::cli::run parses", "values_planted_in_the_arguments_and_after_run_dashes_never_reach_the_log in crates/deadband/tests/usage.rs"]
+note = "main.rs starts the log with start_under, because `deadband run` takes the signals its caller sends and passes them on to its job, and the signal thread that `start` would start ends the tool on SIGINT and SIGTERM. `run` waits for its job and returns from main, so the guard writes its line."
+
+[[binding]]
+rule = "KIT-USE-2"
+owners = ["crates/deadband/src/cli/usage.rs", "crates/deadband/src/cli/tool.rs"]
+checks = ["check_mounts, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs", "each_self_command_exits_with_0_as_json_without_input in crates/deadband/tests/usage.rs, which runs each of the four commands with --json --no-input"]
+note = "usage.rs mounts crumbkit-usage's `self usage`, `self figures list`, `self runs list` and `self runs export` at their fixed paths, and tool.rs gives `self usage` the help notes that name the log's file and DEADBAND_USAGE_LOG."
 
 [[binding]]
 rule = "KIT-DUR-1"

@@ -19,6 +19,9 @@ Explore the commands
   commands    Explore deadband's commands
   schemas     Explore the JSON documents that deadband prints and the files it reads
 
+Review how deadband is used
+  self        Review deadband's own use from its usage log
+
 Install deadband's skill
   skills      Give coding agents deadband's skill
 

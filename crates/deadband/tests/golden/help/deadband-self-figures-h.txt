@@ -1,0 +1,12 @@
+Work with the figures of each command in deadband's usage log
+
+Usage: deadband self figures [OPTIONS] <COMMAND>
+
+Commands:
+  list  List the figures of each command in deadband's usage log
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Global flags: --json, --fields <FIELD>, --long, --full, --no-input. `deadband self figures --help` describes them.
+Next: deadband self figures <COMMAND> -h

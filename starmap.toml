@@ -14,8 +14,10 @@
 # in every tool. The deadband binary also reads `COMPLETE` and, in
 # `deadband completion install`, `SHELL`, `XDG_DATA_HOME`, `FPATH` and
 # `BASH_COMPLETION_USER_DIR`, and in `deadband skills install` `CODEX_HOME`
-# and the variables that detect an agent. No list of crumbkit's declares those,
-# so they are undeclared until crumbkit-starmap lists them.
+# and the variables that detect an agent. Its usage log reads
+# `DEADBAND_USAGE_LOG`, `DEADBAND_PROGRAM`, `XDG_STATE_HOME`, `TRACEPARENT`
+# and `TRACESTATE`. No list of crumbkit's declares those, so they are
+# undeclared until crumbkit-starmap lists them.
 
 [variables.DEADBAND_SOCKET]
 purpose = "The path of the daemon's socket, which the daemon, `deadband run` and `deadband status` all use. A daemon started with it records no job history and runs no reclaimer and no on_stuck command."

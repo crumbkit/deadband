@@ -20,7 +20,7 @@ suite/skip: Check::Twins
   Reason: The twin pairs of deadband's codes are not written yet; a later change writes them.
   Cost: No test checks this check's rules anywhere in the tool, so a change that breaks one of them passes unnoticed and an agent meets the broken convention.
 
-deadband has 2 declarations.
+deadband has 3 declarations.
 
 root-verbs: deadband status, deadband run, deadband daemon, deadband top
   Declares: Each command sits directly under the root as a verb.
@@ -28,3 +28,6 @@ root-verbs: deadband status, deadband run, deadband daemon, deadband top
 
 passes-on-exit: deadband run
   Declares: The command exits with the exit code of the job.
+
+text-line: deadband self runs export
+  Declares: The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row.

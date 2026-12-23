@@ -7,6 +7,7 @@ See the machine and its jobs:               status, top
 Admit jobs:                                 daemon
 Start the daemon at login:                  service
 Explore the commands:                       commands, schemas
+Review how deadband is used:                self
 Install deadband's skill:                   skills
 Set up shell completion:                    completion
 

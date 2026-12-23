@@ -58,6 +58,11 @@
       "declaration": "passes-on-exit",
       "applies_to": "deadband run",
       "declares": "The command exits with the exit code of the job."
+    },
+    {
+      "declaration": "text-line",
+      "applies_to": "deadband self runs export",
+      "declares": "The text prints each row as the line <RUN>  <COMMAND>  <EXIT>  [after a gap] in place of a table row."
     }
   ]
 }

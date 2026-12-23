@@ -24,6 +24,7 @@ mod status;
 #[cfg(test)]
 mod tests;
 mod tool;
+mod usage;
 
 use self::commands::Flagged;
 pub use self::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED, JOB_STUCK, JOB_UNREADABLE, NotStarted};
@@ -36,6 +37,7 @@ pub use self::tool::EXIT_TOP;
 pub use self::tool::{
     EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, EXIT_SERVICE, TOOL,
 };
+pub use self::usage::{FiguresCommand, RunsCommand, SelfCommand};
 
 crumbkit_skills::skills_command!(
     /// The commands of `deadband skills`, which install, check and print
@@ -100,6 +102,13 @@ pub enum Command {
         /// The command to run.
         #[command(subcommand)]
         command: SchemasCommand,
+    },
+    /// Review deadband's own use from its usage log.
+    #[command(name = "self")]
+    SelfCommand {
+        /// What to review.
+        #[command(subcommand)]
+        command: SelfCommand,
     },
     /// Give coding agents deadband's skill.
     Skills {
@@ -193,6 +202,13 @@ pub fn run<P: Probe + Clone + Send + 'static>(machine: &Machine<P>) -> ExitCode 
     if matches!(cli.command, Command::Status) {
         return crumbkit::finish(output, STATUS, status(machine));
     }
+    // crumbkit-usage streams `self runs export` only to standard output,
+    // and gives its exit code as an `ExitCode`, so it runs here too.
+    if let Command::SelfCommand { command } = &cli.command
+        && let Some(args) = command.export()
+    {
+        return usage::export(output, args);
+    }
     let exit = dispatch(&mut Sink::standard(), output, machine, cli.command, true);
     crumbkit::events::ended(exit, None)
 }
@@ -234,6 +250,7 @@ fn dispatch<O: Write, W: Write, P: Probe + Clone + Send + 'static>(
         Command::Top => commands::top(sink, &mut output, machine),
         Command::Commands { command } => explore::commands(sink, output, &command),
         Command::Schemas { command } => explore::schemas(sink, output, &command),
+        Command::SelfCommand { command } => usage::run(sink, output, &command),
         Command::Skills { command } => crumbkit_skills::run_to(sink, output, &[SKILL], command),
         Command::Completion { command } => setup::completion(sink, output, &command),
     }

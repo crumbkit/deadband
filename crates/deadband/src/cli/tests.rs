@@ -1179,10 +1179,11 @@ fn commands_list_lists_each_command_of_deadband() {
     }
 }
 
-/// Returns the exits that `commands list --json --full` gives the command
-/// `path`, such as `deadband status`.
+/// Returns the exits that `commands list --json --full --all` gives the
+/// command `path`, such as `deadband status`. `--all` lists every command,
+/// past the first page.
 fn exits_of(path: &str) -> Vec<serde_json::Value> {
-    let (code, out, err) = Test::new(Fixed).run(&["commands", "list", "--json", "--full"]);
+    let (code, out, err) = Test::new(Fixed).run(&["commands", "list", "--json", "--full", "--all"]);
     assert_eq!(code, 0, "{err}");
     let value: serde_json::Value = serde_json::from_str(&out).expect("JSON");
     let commands = value["data"].as_array().expect("a list of commands");
