@@ -37,8 +37,9 @@ newest 5 MB and drops the rest. The daemon's job history, which
 not change.
 
 Set `DEADBAND_USAGE_LOG=off` to turn the usage log off. deadband then
-writes no line and creates no folder. Any value other than `1`, `on`,
-`true` or `yes` turns it off too.
+writes no line and creates no folder. Any non-empty value other than `1`,
+`on`, `true` or `yes`, in any letter case, turns it off too. An empty value
+leaves the log on.
 
 ## Licence
 

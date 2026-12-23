@@ -104,27 +104,68 @@ fn one_run_leaves_exactly_one_line() {
     );
 }
 
+/// The variables that each planted run sets to a value no line may hold:
+/// an unrelated variable, the session id a coding agent gives, TRACESTATE,
+/// a program-name variable that the log refuses because it is upper case,
+/// and a malformed TRACEPARENT.
+///
+/// Two fields copy an environment value on purpose, and these plants stay
+/// out of both: `program` holds DEADBAND_PROGRAM only when it is a valid
+/// program name (1 to 32 lower-case letters, digits, `-` and `_`), and
+/// `trace` and `parent` hold the trace id and parent span id of a valid
+/// TRACEPARENT.
+const PLANTED_VARIABLES: [(&str, &str); 5] = [
+    ("DEADBAND_TEST_UNRELATED", PLANTED),
+    ("CLAUDE_CODE_SESSION_ID", PLANTED),
+    ("TRACESTATE", "vendor=PLANTED"),
+    ("DEADBAND_PROGRAM", PLANTED),
+    ("TRACEPARENT", PLANTED),
+];
+
+/// Runs `deadband` with `args` from a working directory named PLANTED, with
+/// each of [`PLANTED_VARIABLES`] set, and returns its output.
+fn planted(state: &State, args: &[&str]) -> Output {
+    let directory = state.root.join(PLANTED);
+    std::fs::create_dir_all(&directory).expect("the working directory is made");
+    let mut command = state.deadband(args);
+    command.current_dir(&directory);
+    for (name, value) in PLANTED_VARIABLES {
+        command.env(name, value);
+    }
+    command.output().expect("deadband runs")
+}
+
 #[test]
-fn values_planted_in_the_arguments_and_after_run_dashes_never_reach_the_log() {
+fn values_planted_in_the_arguments_the_environment_and_after_run_dashes_never_reach_the_log() {
     let state = State::new("planted");
-    let run = state.run(&[
-        "run",
-        "--label",
-        PLANTED,
-        "--",
-        "sh",
-        "-c",
-        "echo \"$0\"",
-        PLANTED,
-    ]);
-    assert!(run.status.success(), "{run:?}");
-    assert_eq!(String::from_utf8_lossy(&run.stdout), format!("{PLANTED}\n"));
-    let refused = state.run(&["schemas", "show", "--json", "--no-input", "--", PLANTED]);
+    // `deadband run`'s job reads the environment, and its words are values
+    // the caller typed, so none of them may reach the line.
+    let job = ["--", "sh", "-c", "echo \"$0\"", PLANTED];
+    let separate: Vec<&str> = ["run", "--label", PLANTED].into_iter().chain(job).collect();
+    let joined: Vec<&str> = ["run", "--label=PLANTED"].into_iter().chain(job).collect();
+    for args in [&separate, &joined] {
+        let run = planted(&state, args);
+        assert!(run.status.success(), "{args:?}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), format!("{PLANTED}\n"));
+    }
+    let refused = planted(
+        &state,
+        &["schemas", "show", "--json", "--no-input", "--", PLANTED],
+    );
     assert!(!refused.status.success(), "{refused:?}");
+    let since = planted(
+        &state,
+        &["self", "usage", "--json", "--no-input", "--since=PLANTED"],
+    );
+    assert!(!since.status.success(), "{since:?}");
 
     let lines = state.lines();
     let commands: Vec<String> = lines.iter().map(|line| command_of(line)).collect();
-    assert_eq!(commands, ["run", "schemas show"], "{lines:?}");
+    assert_eq!(
+        commands,
+        ["run", "run", "schemas show", "self usage"],
+        "{lines:?}"
+    );
     for line in &lines {
         assert!(!line.contains(PLANTED), "{line}");
         assert!(!line.contains("echo"), "{line}");
