@@ -123,16 +123,109 @@ const PLANTED_VARIABLES: [(&str, &str); 5] = [
 ];
 
 /// Runs `deadband` with `args` from a working directory named PLANTED, with
-/// each of [`PLANTED_VARIABLES`] set, and returns its output.
+/// each of [`PLANTED_VARIABLES`] set, and returns its output. The home
+/// folder and the folders that `completion install` and `skills install`
+/// write to are in the test's state directory.
 fn planted(state: &State, args: &[&str]) -> Output {
     let directory = state.root.join(PLANTED);
     std::fs::create_dir_all(&directory).expect("the working directory is made");
     let mut command = state.deadband(args);
-    command.current_dir(&directory);
+    command
+        .current_dir(&directory)
+        .env("HOME", state.root.join("home"))
+        .env("XDG_DATA_HOME", state.root.join("data"))
+        .env("CODEX_HOME", state.root.join("codex"))
+        .env_remove("SHELL");
     for (name, value) in PLANTED_VARIABLES {
         command.env(name, value);
     }
     command.output().expect("deadband runs")
+}
+
+/// Returns each command of deadband, as the words after `deadband`, with
+/// each of its flags that takes a value, as `commands list` lists them.
+/// A global flag that the root lists, such as `--fields`, counts for every
+/// command.
+fn value_flags(state: &State) -> Vec<(Vec<String>, String)> {
+    let output = state.run(&[
+        "commands",
+        "list",
+        "--json",
+        "--full",
+        "--all",
+        "--no-input",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let listing: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let commands = listing["data"].as_array().expect("a list of commands");
+    let takes_value = |argument: &serde_json::Value| {
+        let name = argument["name"].as_str().unwrap_or_default();
+        let named = argument["value_names"]
+            .as_array()
+            .is_some_and(|names| !names.is_empty());
+        (name.starts_with("--") && named).then(|| name.to_owned())
+    };
+    let global: Vec<String> = commands
+        .iter()
+        .flat_map(|command| command["arguments"].as_array().cloned().unwrap_or_default())
+        .filter(|argument| argument["global"] == true)
+        .filter_map(|argument| takes_value(&argument))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut pairs = Vec::new();
+    for command in commands {
+        let path = command["path"].as_str().expect("a path");
+        let words: Vec<String> = path.split(' ').skip(1).map(str::to_owned).collect();
+        let mut flags: std::collections::BTreeSet<String> = command["arguments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(takes_value)
+            .collect();
+        flags.extend(global.iter().cloned());
+        pairs.extend(flags.into_iter().map(|flag| (words.clone(), flag)));
+    }
+    pairs
+}
+
+/// Returns the words that `deadband <command> --<flag>=PLANTED` needs after
+/// the plant, so that the run ends at once and changes nothing outside the
+/// test: `run` gets a job that does nothing, `daemon` a refused
+/// `--max-jobs`, and the service commands `--dry-run`.
+fn companions(words: &[String], flag: &str) -> Vec<&'static str> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["run"] => vec!["--", "true"],
+        ["daemon"] if flag != "--max-jobs" => vec!["--max-jobs=0"],
+        ["service", "install" | "uninstall"] => vec!["--dry-run"],
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn every_flag_that_takes_a_value_keeps_a_planted_flag_equals_value_out_of_the_log() {
+    let state = State::new("flags");
+    let pairs = value_flags(&state);
+    assert!(
+        pairs
+            .iter()
+            .any(|(words, flag)| words == &["self", "figures", "list"] && flag == "--fields"),
+        "{pairs:?}"
+    );
+    let before = state.lines().len();
+    for (words, flag) in &pairs {
+        let plant = format!("{flag}={PLANTED}");
+        let mut args: Vec<&str> = words.iter().map(String::as_str).collect();
+        args.push(&plant);
+        args.extend(companions(words, flag));
+        let _ = planted(&state, &args);
+    }
+    let lines = state.lines();
+    assert_eq!(lines.len() - before, pairs.len(), "{pairs:?}");
+    for line in &lines {
+        assert!(!line.contains(PLANTED), "{line}");
+    }
 }
 
 #[test]
