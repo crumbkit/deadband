@@ -13,7 +13,7 @@
 //! - Streams and deadline: the program reads nothing on standard input, and
 //!   deadband keeps the last 64 KiB of its standard output and of its
 //!   standard error to report a failure. The deadline is
-//!   [`LAUNCHCTL_DEADLINE`]: launchctl only asks launchd and returns, and
+//!   60 seconds (`LAUNCHCTL_DEADLINE`): launchctl only asks launchd and returns, and
 //!   `bootout` waits for the service to exit, which launchd forces after
 //!   its exit timeout.
 //! - End: crumbkit_process runs the program in deadband's own process
