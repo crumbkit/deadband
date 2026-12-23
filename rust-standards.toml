@@ -4,7 +4,7 @@
 # against.
 
 schema = "rust-standards/adoption/v1"
-standards = { version = "draft", commit = "107f4eb72a8c26ed377329f70debdbc9f91540dc" }
+standards = { version = "draft", commit = "d7213853f146f375c77d75fd4e7116414db745e3" }
 
 # deadband is a command and a per-user daemon. It starts job processes and
 # lowers the priority of normal-lane jobs. Its one durable state is the job
@@ -83,13 +83,6 @@ paths = ["crates/deadband/src/history/writer.rs"]
 owner = "the owner"
 reason = "The job history is an append-only JSON Lines file, and a temporary file with a rename cannot append. Each line is one write, the next open repairs a torn last line, a reader skips a line it cannot parse, and each line carries a format version (DUR-3)."
 correction = "a later store for fast lookups replaces the append log, if the replay of the history shows one is needed"
-
-[[exception]]
-rule = "CLI-7"
-paths = ["crates/deadband/src/main.rs"]
-owner = "Luke"
-reason = "deadband keeps no crumbkit-usage log and has no `self usage` command yet. The first pull request with a command adds only `deadband status`."
-correction = "a later deadband pull request turns it on"
 
 [[exception]]
 rule = "CLI-6"

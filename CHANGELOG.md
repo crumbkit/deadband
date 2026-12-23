@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- deadband keeps a usage log: each run appends one line to
+  `~/.local/state/deadband/usage.jsonl` (under `$XDG_STATE_HOME` when it is
+  set). The line records the command, the names of the flags typed, the
+  exit code and the time taken, and never a value typed, so a `--label` and
+  the command after `deadband run --` stay out of it. Past 10 MB, the next
+  run keeps the newest 5 MB. `DEADBAND_USAGE_LOG=off` turns the log off.
+  The README says what a line holds.
+- `deadband self usage`, `deadband self figures list`, `deadband self runs
+  list` and `deadband self runs export` read the usage log back.
+
 ### Changed
 
 - The `on_stuck` command now runs in a process group of its own. When it

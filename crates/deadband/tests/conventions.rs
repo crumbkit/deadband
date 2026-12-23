@@ -71,7 +71,7 @@ const RECOVERIES: Recoveries<'_> = Recoveries::lists(
 /// each check.
 const SUITE: Suite<'_> = Suite::new(|| (Cli::command(), TOOL))
     .allow(ALLOW)
-    .verbs(&["install", "uninstall", "check", "print"])
+    .verbs(&["install", "uninstall", "check", "print", "usage", "export"])
     .examples(EXAMPLES)
     .recoveries(RECOVERIES)
     .skip(

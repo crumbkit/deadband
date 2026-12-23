@@ -414,7 +414,10 @@ mod on_stuck {
         let cancelling = cancel.clone();
         let file = background.0.clone();
         std::thread::spawn(move || {
-            while !file.exists() {
+            // The shell creates the file before it writes the pid, so the
+            // cancel waits for the whole line; a cancel in between would
+            // leave the file empty and the sleep's pid unknown.
+            while !crate::files::read_to_string(&file).is_ok_and(|text| text.ends_with('\n')) {
                 std::thread::yield_now();
             }
             cancelling.cancel();

@@ -40,7 +40,8 @@ const CALLER_VARIABLES: [&str; 7] = [
 ];
 
 /// Returns a `deadband` command whose daemon socket is `socket`, without
-/// the variables of [`CALLER_VARIABLES`].
+/// the variables of [`CALLER_VARIABLES`] and with its usage log off, so the
+/// tests add no line to the usage log of the person who runs them.
 fn deadband(socket: &Path, args: &[&str]) -> Command {
     #[expect(
         clippy::disallowed_methods,
@@ -50,7 +51,8 @@ fn deadband(socket: &Path, args: &[&str]) -> Command {
     command
         .args(args)
         .env("DEADBAND_SOCKET", socket)
-        .env("XDG_CONFIG_HOME", config_home());
+        .env("XDG_CONFIG_HOME", config_home())
+        .env("DEADBAND_USAGE_LOG", "off");
     for name in CALLER_VARIABLES {
         command.env_remove(name);
     }
@@ -216,7 +218,8 @@ fn a_normal_job_keeps_a_nice_value_above_5_that_its_caller_set() {
         .args(["-n", &increment.to_string()])
         .args([env!("CARGO_BIN_EXE_deadband"), "run", "--"])
         .args(["sh", "-c", "ps -o nice= -p $$"])
-        .env("DEADBAND_SOCKET", &socket.0);
+        .env("DEADBAND_SOCKET", &socket.0)
+        .env("DEADBAND_USAGE_LOG", "off");
     let run = output(command);
     let nice = String::from_utf8(run.stdout.clone()).expect("UTF-8");
     assert_eq!(

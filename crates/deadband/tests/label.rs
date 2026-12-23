@@ -62,13 +62,15 @@ fn config_home() -> PathBuf {
 }
 
 /// Returns a `deadband` command whose daemon socket is `socket`, without
-/// the variables of [`CALLER_VARIABLES`].
+/// the variables of [`CALLER_VARIABLES`] and with its usage log off, so the
+/// test adds no line to the usage log of the person who runs it.
 fn deadband(socket: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
         .env("DEADBAND_SOCKET", socket)
-        .env("XDG_CONFIG_HOME", config_home());
+        .env("XDG_CONFIG_HOME", config_home())
+        .env("DEADBAND_USAGE_LOG", "off");
     for name in CALLER_VARIABLES {
         command.env_remove(name);
     }
