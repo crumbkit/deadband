@@ -54,7 +54,7 @@ pub(super) enum Waited<T> {
 /// ended.
 #[expect(
     clippy::disallowed_types,
-    reason = "crates/deadband/src/job/wait.rs hands the child to its own waiting thread, which lends it to the caller's stream handling and then reaps it"
+    reason = "own limit: start_and_wait stops waiting at the deadline its caller passes, and each caller keeps at most MAX_OUTPUT bytes of standard output and discards standard error; the function hands the child to its own waiting thread, which lends it to the caller's stream handling and then reaps it"
 )]
 pub(super) fn start_and_wait<T: Send + 'static>(
     thread: &str,
@@ -75,7 +75,7 @@ pub(super) fn start_and_wait<T: Send + 'static>(
     })?;
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/deadband/src/job/wait.rs starts the helper program of the job module's caller; each caller's module states PROC-2's items"
+        reason = "own limit: crates/deadband/src/job/wait.rs starts the helper program of the job module's caller, stops waiting for it at the caller's deadline, and each caller keeps at most MAX_OUTPUT bytes of its standard output; each caller's module states PROC-2's items"
     )]
     let spawned = command.spawn();
     let child = match spawned {

@@ -44,7 +44,7 @@ pub(super) fn run_forwarding(
     started.envs(variables.iter().map(|(name, value)| (name, value)));
     #[expect(
         clippy::disallowed_methods,
-        reason = "crates/deadband/src/job/forward.rs starts the job, as job.rs does"
+        reason = "no limit: crates/deadband/src/job/forward.rs starts the job of `deadband run`, the caller's own command, which runs until it exits or its caller stops it with a signal that deadband passes on"
     )]
     let spawned = started.spawn();
     let mut child = spawned?;

@@ -12,18 +12,20 @@
 //! - Environment: the program inherits deadband's whole environment.
 //! - Streams and deadline: the program reads nothing on standard input, and
 //!   deadband keeps the last 64 KiB of its standard output and of its
-//!   standard error to report a failure. There is no deadline, because
-//!   launchctl only asks launchd and returns, and a person waits at the
-//!   terminal.
+//!   standard error to report a failure. The deadline is
+//!   [`LAUNCHCTL_DEADLINE`]: launchctl only asks launchd and returns, and
+//!   `bootout` waits for the service to exit, which launchd forces after
+//!   its exit timeout.
 //! - End: crumbkit_process runs the program in deadband's own process
-//!   group, waits for it and reaps it, and never signals it.
+//!   group, waits for it and reaps it. A run that passes its deadline is
+//!   stopped and fails, and the person at the terminal sees the failure.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crumbkit_process::{Capture, Input, RunError, RunOptions, Scope, Status};
+use crumbkit_process::{Capture, Input, Outcome, RunError, RunOptions, Scope, Status};
 
 #[cfg(test)]
 mod tests;
@@ -31,6 +33,14 @@ mod tests;
 /// The exit code of `launchctl print` for a service that launchd has not
 /// loaded.
 const NOT_LOADED: i32 = 113;
+
+/// How long one launchctl run may take before deadband stops it and the
+/// run fails. `launchctl print` and `bootstrap` return as soon as launchd
+/// answers. `bootout` waits for the service to exit, and launchd sends
+/// SIGKILL to a service that has not exited after its exit timeout, which
+/// deadband's plist leaves at the system's default. deadband takes a run
+/// that lasts 60 seconds to be stuck.
+const LAUNCHCTL_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The most bytes of each output stream that deadband keeps from one
 /// launchctl run: the last ones, which hold the error.
@@ -123,7 +133,7 @@ impl Launchd for System {
 
     fn is_loaded(&self, target: &str) -> Result<bool, Failed> {
         let words = ["print", target];
-        let output = output("/bin/launchctl", &words)?;
+        let output = output("/bin/launchctl", &words, LAUNCHCTL_DEADLINE)?;
         loaded_from(output.code).ok_or_else(|| failed("/bin/launchctl", &words, &output))
     }
 
@@ -162,7 +172,7 @@ fn loaded_from(code: Option<i32>) -> Option<bool> {
 
 /// Runs `/bin/launchctl` with `words` and returns `Ok` when it succeeds.
 fn launchctl(words: &[&str]) -> Result<(), Failed> {
-    let output = output("/bin/launchctl", words)?;
+    let output = output("/bin/launchctl", words, LAUNCHCTL_DEADLINE)?;
     if output.code == Some(0) {
         Ok(())
     } else {
@@ -171,8 +181,9 @@ fn launchctl(words: &[&str]) -> Result<(), Failed> {
 }
 
 /// Runs `program` with `words` and returns the last [`OUTPUT_LIMIT`] bytes
-/// of each stream it printed.
-fn output(program: &str, words: &[&str]) -> Result<Printed, Failed> {
+/// of each stream it printed. A run that has not exited `within` after it
+/// starts is stopped and fails.
+fn output(program: &str, words: &[&str], within: Duration) -> Result<Printed, Failed> {
     #[expect(
         clippy::disallowed_methods,
         reason = "crates/deadband/src/job/launchd.rs builds the launchctl command that crumbkit_process::run starts; the module states PROC-2's items"
@@ -183,7 +194,8 @@ fn output(program: &str, words: &[&str]) -> Result<Printed, Failed> {
         .stdin(Input::Null)
         .stdout(Capture::tail(OUTPUT_LIMIT))
         .stderr(Capture::tail(OUTPUT_LIMIT))
-        .scope(Scope::Child);
+        .scope(Scope::Child)
+        .deadline(crate::clock::now() + within);
     let finished = crumbkit_process::run(command, &options).map_err(|error| Failed {
         command: command_line(program, words),
         detail: match error {
@@ -192,6 +204,15 @@ fn output(program: &str, words: &[&str]) -> Result<Printed, Failed> {
             other => other.to_string(),
         },
     })?;
+    if finished.outcome() == Outcome::TimedOut {
+        return Err(Failed {
+            command: command_line(program, words),
+            detail: format!(
+                "it ran past its deadline of {} seconds, so deadband stopped it",
+                within.as_secs_f64()
+            ),
+        });
+    }
     let code = match finished.status() {
         Some(Status::Code(code)) => Some(code),
         _ => None,

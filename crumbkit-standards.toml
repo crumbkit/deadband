@@ -6,7 +6,7 @@
 # this table and the index together.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.6.16", commit = "b514cabb69a00712cfe6fa0ef389aac39b3ebe06" }
+standards = { version = "0.7.1", commit = "5c121d5a11b5c73074773f4fd4a8b9b3c924a0fa" }
 
 # crates/deadband/Cargo.toml names crumbkit, crumbkit-durable,
 # crumbkit-process, crumbkit-skills and crumbkit-usage, and crumbkit-test as
@@ -68,6 +68,12 @@ rule = "KIT-8"
 owners = ["crates/deadband/src/main.rs"]
 checks = ["one_run_leaves_exactly_one_line in crates/deadband/tests/usage.rs, which runs the built binary with a temporary XDG_STATE_HOME and finds one line"]
 note = "deadband's one binary keeps a crumbkit-usage log: main.rs starts it before parsing. The log is $XDG_STATE_HOME/deadband/usage.jsonl, and DEADBAND_USAGE_LOG=off turns it off, which the_off_switch_creates_no_directory checks."
+
+[[binding]]
+rule = "KIT-9"
+owners = ["crates/deadband/src/job/launchd.rs", "crates/deadband/src/job/forward.rs", "crates/deadband/src/job/on_stuck.rs", "crates/deadband/src/job/wait.rs"]
+checks = ["check_process_starts, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
+note = "launchd.rs gives each /bin/launchctl run a deadline of 60 seconds. forward.rs starts the job of `deadband run`, which takes `no limit:` because it runs until it exits or its caller stops it. on_stuck.rs takes `no limit:` because the daemon leaves the on_stuck command running past its deadline and cancels it when the daemon stops serving. wait.rs takes `own limit:` because it stops waiting at its caller's deadline and each caller keeps at most MAX_OUTPUT bytes of standard output."
 
 [[binding]]
 rule = "KIT-USE-1"
