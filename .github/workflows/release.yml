@@ -15,6 +15,12 @@
 #
 #   git tag v0.2.0 && git push origin v0.2.0
 #
+# Before that pull request merges, its branch runs
+# `RELEASED_SHAPES=freeze cargo test -p deadband released` and commits the
+# files that it changes under crates/deadband/tests. The released
+# shape check of crates/deadband/tests/conventions.rs then compares each
+# later schema with the schemas of that release (crumbkit's KIT-4).
+#
 # No job uses rust-cache, because a poisoned cache would reach the released
 # binaries, and zizmor fails a release workflow that restores a cache.
 name: Release

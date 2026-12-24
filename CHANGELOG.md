@@ -20,6 +20,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- deadband builds with crumbkit 0.8.1. Every document deadband prints is
+  unchanged. The schema that `deadband schemas show
+  deadband/commands-list/v1` prints gains the optional property
+  `value_optional` from crumbkit 0.8.0, which marks a flag whose value may
+  be left out; no deadband flag is one. crates/deadband/tests/released
+  holds the document schemas of v0.5.0, and the tests fail when a later
+  schema changes one in more than a new optional field.
 - The `on_stuck` command now runs in a process group of its own. When it
   exits, deadband stops every process it left running in that group, such
   as a helper it started in the background. Before, such a helper kept

@@ -1,0 +1,1261 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "deadband/status/v2",
+  "description": "One sample of the machine's 1-minute load average, free disk space, memory pressure and swap, and the daemon's running and waiting jobs, each with its workspace and short command.",
+  "type": "object",
+  "properties": {
+    "data": {
+      "$ref": "#/$defs/Status"
+    },
+    "dry_run": {
+      "description": "Present, and true, when the run was a dry run that changed nothing.",
+      "const": true
+    },
+    "failures": {
+      "description": "The failures that the answer leaves out. It is empty when nothing failed.",
+      "type": "array",
+      "items": {
+        "description": "A failure of some of the ids: the fields of the failure document without schema.",
+        "type": "object",
+        "properties": {
+          "alternatives": {
+            "description": "Other repairs the caller can try, in order of preference, each in the shape of recovery. It is present only when the failure offers at least one.",
+            "type": "array",
+            "items": {
+              "description": "A repair the caller can try instead, tagged by kind.",
+              "oneOf": [
+                {
+                  "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                  "type": "object",
+                  "properties": {
+                    "all": {
+                      "type": "string"
+                    },
+                    "call": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "run"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "call"
+                  ]
+                },
+                {
+                  "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                  "type": "object",
+                  "properties": {
+                    "call": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "terminal"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "call"
+                  ]
+                },
+                {
+                  "description": "Run this command of another program. `run` is the quoted command line that the text output prints.",
+                  "type": "object",
+                  "properties": {
+                    "args": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "const": "program"
+                    },
+                    "program": {
+                      "type": "string"
+                    },
+                    "run": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "program",
+                    "args",
+                    "run"
+                  ]
+                },
+                {
+                  "description": "Run the same command again later.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "retry"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "description": "Make this repair, then take the step `then`.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "after"
+                    },
+                    "repair": {
+                      "type": "string"
+                    },
+                    "then": {
+                      "description": "The step that follows the repair.",
+                      "oneOf": [
+                        {
+                          "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                          "type": "object",
+                          "properties": {
+                            "all": {
+                              "type": "string"
+                            },
+                            "call": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "const": "run"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "call"
+                          ]
+                        },
+                        {
+                          "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                          "type": "object",
+                          "properties": {
+                            "call": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "const": "terminal"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "call"
+                          ]
+                        },
+                        {
+                          "description": "Run the same command again later.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "retry"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "repair",
+                    "then"
+                  ]
+                },
+                {
+                  "description": "Follow this advice.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "hint"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text"
+                  ]
+                },
+                {
+                  "description": "There is no next step, for this reason.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "none"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "reason"
+                  ]
+                }
+              ]
+            }
+          },
+          "cause": {
+            "description": "The errors that led to the failure, joined with \": \". It is present only when the failure has a cause.",
+            "type": "string"
+          },
+          "causes": {
+            "description": "The reasons the failure lists side by side, in order, one sentence each. It is present only when the failure lists at least one.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code": {
+            "description": "The failure's stable code, such as shelf::books::not_found. It is one or more printable ASCII characters without spaces, from ! to ~.",
+            "type": "string",
+            "pattern": "^[!-~]+$"
+          },
+          "fields": {
+            "description": "The values at fault, in the order the failure gives them, each under a name of one or more lowercase ASCII letters, digits and underscores. A value is a string, an integer, a boolean, null, or an array or object of such values, and an object holds each key once. It is present only when the failure names at least one.",
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ],
+              "$anchor": "field_value",
+              "additionalProperties": {
+                "$ref": "#field_value"
+              },
+              "items": {
+                "$ref": "#field_value"
+              }
+            },
+            "propertyNames": {
+              "pattern": "^[a-z0-9_]+$"
+            }
+          },
+          "index": {
+            "description": "The position of key among the keys that the caller gave, counted from 0, so two failures of the same key differ. It is present only with key.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "description": "The key that the caller gave for the answer that failed, when the failure is one answer of a batch.",
+            "type": "string"
+          },
+          "labels": {
+            "description": "The places in a source, such as a file, that the failure points at, in the order the failure gives them. It is present only when the failure has at least one label.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "description": "The 1-based column of the start of the span, counted in characters of its line. It is present only when the span could be read.",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "excerpt": {
+                  "description": "The lines of the source that the span covers, with one line before and one after where the source has them. It is present only when the span could be read.",
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "description": "The 1-based number of the first line of the excerpt.",
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "text": {
+                      "description": "The lines, joined by the line breaks of the source, without a line break at the end.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "line",
+                    "text"
+                  ]
+                },
+                "length": {
+                  "description": "The length of the span in bytes.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "line": {
+                  "description": "The 1-based line that holds the start of the span. It is present only when the span could be read.",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "name": {
+                  "description": "The name of the source, such as a file name. It is present only when the span could be read and the source has a name.",
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "The byte offset of the start of the span from the start of the source.",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "text": {
+                  "description": "What the label says about the span. It is present only when the label has text.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "message": {
+            "description": "What went wrong.",
+            "type": "string"
+          },
+          "recovery": {
+            "description": "What the caller can do next, tagged by kind.",
+            "oneOf": [
+              {
+                "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                "type": "object",
+                "properties": {
+                  "all": {
+                    "type": "string"
+                  },
+                  "call": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "run"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "call"
+                ]
+              },
+              {
+                "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                "type": "object",
+                "properties": {
+                  "call": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "const": "terminal"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "call"
+                ]
+              },
+              {
+                "description": "Run this command of another program. `run` is the quoted command line that the text output prints.",
+                "type": "object",
+                "properties": {
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "kind": {
+                    "const": "program"
+                  },
+                  "program": {
+                    "type": "string"
+                  },
+                  "run": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "program",
+                  "args",
+                  "run"
+                ]
+              },
+              {
+                "description": "Run the same command again later.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "retry"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              },
+              {
+                "description": "Make this repair, then take the step `then`.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "after"
+                  },
+                  "repair": {
+                    "type": "string"
+                  },
+                  "then": {
+                    "description": "The step that follows the repair.",
+                    "oneOf": [
+                      {
+                        "description": "Run this command. With `all`, run it once with every value of the failure's field that `all` names in place of the argument's placeholder, such as `<ID>...`.",
+                        "type": "object",
+                        "properties": {
+                          "all": {
+                            "type": "string"
+                          },
+                          "call": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "const": "run"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "call"
+                        ]
+                      },
+                      {
+                        "description": "A person must run this command in a terminal, so a program should hand the step to a person.",
+                        "type": "object",
+                        "properties": {
+                          "call": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "const": "terminal"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "call"
+                        ]
+                      },
+                      {
+                        "description": "Run the same command again later.",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "retry"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repair",
+                  "then"
+                ]
+              },
+              {
+                "description": "Follow this advice.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "hint"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ]
+              },
+              {
+                "description": "There is no next step, for this reason.",
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "none"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "reason"
+                ]
+              }
+            ]
+          },
+          "related": {
+            "description": "The diagnostics that the failure's diagnostic relates to it, in the order it gives them. It is present only when there is at least one.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "description": "The errors below the related diagnostic, joined with \": \". It is present only when there is one.",
+                  "type": "string"
+                },
+                "code": {
+                  "description": "The related diagnostic's own code, which is free text. It is present only when the diagnostic has one.",
+                  "type": "string"
+                },
+                "help": {
+                  "description": "The related diagnostic's advice. It is present only when it gives some.",
+                  "type": "string"
+                },
+                "labels": {
+                  "description": "The places in a source, such as a file, that the failure points at, in the order the failure gives them. It is present only when the failure has at least one label.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "column": {
+                        "description": "The 1-based column of the start of the span, counted in characters of its line. It is present only when the span could be read.",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "excerpt": {
+                        "description": "The lines of the source that the span covers, with one line before and one after where the source has them. It is present only when the span could be read.",
+                        "type": "object",
+                        "properties": {
+                          "line": {
+                            "description": "The 1-based number of the first line of the excerpt.",
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "text": {
+                            "description": "The lines, joined by the line breaks of the source, without a line break at the end.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "line",
+                          "text"
+                        ]
+                      },
+                      "length": {
+                        "description": "The length of the span in bytes.",
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "line": {
+                        "description": "The 1-based line that holds the start of the span. It is present only when the span could be read.",
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "name": {
+                        "description": "The name of the source, such as a file name. It is present only when the span could be read and the source has a name.",
+                        "type": "string"
+                      },
+                      "offset": {
+                        "description": "The byte offset of the start of the span from the start of the source.",
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "text": {
+                        "description": "What the label says about the span. It is present only when the label has text.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "offset",
+                      "length"
+                    ]
+                  }
+                },
+                "message": {
+                  "description": "What the related diagnostic says.",
+                  "type": "string"
+                },
+                "related": {
+                  "description": "The diagnostics related to this one, in the same shape, to at most eight levels below the failure.",
+                  "type": "array",
+                  "items": {
+                    "$ref": "#related"
+                  }
+                },
+                "severity": {
+                  "description": "How severe the related diagnostic is. A diagnostic that gives no severity is an error.",
+                  "enum": [
+                    "error",
+                    "warning",
+                    "advice"
+                  ]
+                },
+                "url": {
+                  "description": "A page that explains the related diagnostic. It is present only when it has one.",
+                  "type": "string"
+                }
+              },
+              "$anchor": "related",
+              "required": [
+                "message",
+                "severity"
+              ]
+            }
+          },
+          "sentence": {
+            "description": "A fixed sentence that a person reviewed, safe to show to anyone. It is present only when the failure has one.",
+            "type": "string"
+          },
+          "url": {
+            "description": "A page that explains the failure. It is present only when the failure has one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "recovery"
+        ]
+      }
+    },
+    "schema": {
+      "description": "The id of this document.",
+      "const": "deadband/status/v2"
+    }
+  },
+  "required": [
+    "schema",
+    "data",
+    "failures"
+  ],
+  "$defs": {
+    "DaemonState": {
+      "description": "The daemon's state, which `deadband status --json` gives as\n`daemon_state`.",
+      "oneOf": [
+        {
+          "description": "A daemon answers on the socket.",
+          "type": "string",
+          "const": "running"
+        },
+        {
+          "description": "The plist exists and launchd has not loaded it.",
+          "type": "string",
+          "const": "not_loaded"
+        },
+        {
+          "description": "No plist exists.",
+          "type": "string",
+          "const": "not_installed"
+        },
+        {
+          "description": "launchd has loaded the agent and no daemon answers, so the daemon\nmay have exited at start; its log says why.",
+          "type": "string",
+          "const": "loaded_silent"
+        },
+        {
+          "description": "launchd could not say whether it loaded the agent, and no daemon\nanswers.",
+          "type": "string",
+          "const": "launchd_unasked"
+        }
+      ]
+    },
+    "Disk": {
+      "description": "The space of one disk.",
+      "type": "object",
+      "properties": {
+        "free_bytes": {
+          "description": "The bytes that a user without special privileges may still write.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total_bytes": {
+          "description": "The bytes the disk holds in all.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "free_bytes",
+        "total_bytes"
+      ]
+    },
+    "FailedItem": {
+      "description": "An item that a reclaimer could not reclaim. deadband cuts `key` to 64\nbytes and `code` to 98 bytes. It replaces each control character in\neither value with a space, so a reclaimer's output cannot add a line to\nthe daemon's log or put a terminal escape sequence in it.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "description": "The code of the failure, such as `mxv::workspace::busy`.",
+          "$ref": "#/$defs/Short"
+        },
+        "key": {
+          "description": "The item's name, or `null` when the reclaimer gave none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "code"
+      ]
+    },
+    "Hold": {
+      "description": "Why a waiting job does not start yet.",
+      "oneOf": [
+        {
+          "description": "The most jobs run already.",
+          "type": "object",
+          "properties": {
+            "hold": {
+              "type": "string",
+              "const": "full"
+            },
+            "max_jobs": {
+              "description": "The most jobs that run at once.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "hold",
+            "max_jobs"
+          ]
+        },
+        {
+          "description": "The job's lane runs all but one place, which stays open for the\nother lane.",
+          "type": "object",
+          "properties": {
+            "hold": {
+              "type": "string",
+              "const": "lane"
+            },
+            "places": {
+              "description": "The most jobs that one lane runs.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "hold",
+            "places"
+          ]
+        },
+        {
+          "description": "The disk is critically short of free space.",
+          "type": "object",
+          "properties": {
+            "free_bytes": {
+              "description": "The disk's free bytes.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "hold": {
+              "type": "string",
+              "const": "disk"
+            },
+            "total_bytes": {
+              "description": "The disk's total bytes.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "hold",
+            "free_bytes",
+            "total_bytes"
+          ]
+        },
+        {
+          "description": "Memory pressure is above normal.",
+          "type": "object",
+          "properties": {
+            "hold": {
+              "type": "string",
+              "const": "memory"
+            },
+            "pressure": {
+              "description": "The memory pressure level.",
+              "$ref": "#/$defs/Pressure"
+            }
+          },
+          "required": [
+            "hold",
+            "pressure"
+          ]
+        },
+        {
+          "description": "The load, with the threads of the jobs started in the last minute,\nexceeds the cores.",
+          "type": "object",
+          "properties": {
+            "cores": {
+              "description": "The number of logical cores.",
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "hold": {
+              "type": "string",
+              "const": "load"
+            },
+            "projected": {
+              "description": "The 1-minute load plus those threads.",
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "required": [
+            "hold",
+            "projected",
+            "cores"
+          ]
+        }
+      ]
+    },
+    "Jobs": {
+      "description": "The daemon's running and waiting jobs. The daemon sends each job as a\n[`Job`], and `deadband status` prints each one as the type that leaves\nout its command line.",
+      "type": "object",
+      "properties": {
+        "busiest": {
+          "description": "The processes outside the jobs while a job is stuck, or `null` when\nno job is stuck or the daemon could not read them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutsideJobs"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "held": {
+          "description": "Why the first waiting job does not start yet, or `null` when no job\nwaits or the daemon does not know.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Hold"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_jobs": {
+          "description": "The most jobs that the daemon lets run at once.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "reclaim": {
+          "description": "The last reclaim, or `null` when the daemon has run none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reclaimed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "reclaiming": {
+          "description": "The reclaim that runs now, with its need and start time, or `null`\nwhen none runs.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reclaiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "running": {
+          "description": "The running jobs, in the order they started.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShownJob"
+          }
+        },
+        "stuck": {
+          "description": "The jobs that have shown no activity for the configured time, in the\norder they started.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/StuckJob"
+          }
+        },
+        "unreadable": {
+          "description": "Whether the daemon's latest read of a job's processes failed, so it\ncannot say whether that job is stuck.",
+          "type": "boolean",
+          "default": false
+        },
+        "waiting": {
+          "description": "The waiting jobs, the oldest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShownJob"
+          }
+        }
+      },
+      "required": [
+        "max_jobs",
+        "running",
+        "waiting",
+        "held",
+        "reclaim",
+        "reclaiming",
+        "stuck",
+        "busiest",
+        "unreadable"
+      ]
+    },
+    "Label": {
+      "description": "A job's label or workspace as `deadband status` and `deadband top` show\nit: at most [`LABEL_BYTES`] bytes, cut on a character boundary, with each\ncontrol character replaced by a space. Deserializing runs the same\nconstructor, so a label cannot carry a terminal escape into the view,\neven from a bad daemon.",
+      "type": "string"
+    },
+    "Lane": {
+      "description": "The lane a job waits in. Waiting fast jobs start before waiting normal\nones, and get one more thread.",
+      "oneOf": [
+        {
+          "description": "Priority work.",
+          "type": "string",
+          "const": "fast"
+        },
+        {
+          "description": "Every other job.",
+          "type": "string",
+          "const": "normal"
+        }
+      ]
+    },
+    "OutsideJobs": {
+      "description": "What the daemon knows of the processes outside the jobs when a job is\nstuck.",
+      "oneOf": [
+        {
+          "description": "The busiest process outside the jobs uses at least 50% of one core.",
+          "type": "object",
+          "properties": {
+            "cpu_percent": {
+              "description": "The process's share of one core, in percent.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "name": {
+              "description": "The process's name.",
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "busy"
+            }
+          },
+          "required": [
+            "state",
+            "name",
+            "cpu_percent"
+          ]
+        },
+        {
+          "description": "No process outside the jobs uses 50% of one core.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "quiet"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "Pressure": {
+      "description": "The kernel's memory pressure level.",
+      "oneOf": [
+        {
+          "description": "Memory is plentiful.",
+          "type": "string",
+          "const": "normal"
+        },
+        {
+          "description": "The kernel is asking processes to free memory.",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "The kernel's most severe pressure level.",
+          "type": "string",
+          "const": "critical"
+        }
+      ]
+    },
+    "Reclaimed": {
+      "description": "The last reclaim, as `deadband status` shows it.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "When the reclaim ended, which JSON holds in RFC 3339 and text shows\nas how long ago that was.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "failed": {
+          "description": "Why the reclaim failed, or `null` when it did not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failures": {
+          "description": "The items that the reclaimer could not reclaim, at most the first 8,\neach with the code of its failure. An older daemon sends none.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FailedItem"
+          }
+        },
+        "failures_more": {
+          "description": "How many items failed beyond those that `failures` lists.",
+          "type": "integer",
+          "format": "uint",
+          "default": 0,
+          "minimum": 0
+        },
+        "freed_bytes": {
+          "description": "The bytes the reclaimer reported freeing, or `null` when it did not\nreport them.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "need": {
+          "description": "The `--need` that the daemon asked for, such as `memory=4G`.",
+          "type": "string"
+        },
+        "reclaimer": {
+          "description": "The reclaimer's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "reclaimer",
+        "need",
+        "freed_bytes",
+        "failed",
+        "failures",
+        "failures_more"
+      ]
+    },
+    "Reclaiming": {
+      "description": "A reclaim that runs now, as `deadband status` shows it.",
+      "type": "object",
+      "properties": {
+        "need": {
+          "description": "The `--need` that the daemon asked for, such as `memory=4G`.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When the reclaim started, which JSON holds in RFC 3339 and text\nshows as how long ago that was.",
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "need",
+        "since"
+      ]
+    },
+    "Short": {
+      "description": "A job's short command: the kind that the history module's rule gives\nits command line, such as `cargo nextest run`, at most [`SHORT_BYTES`]\nbytes. The daemon computes it, and the full command line never reaches\na display through it. Deserializing cleans the text as [`Label`] does.\nAn empty short command says that the rule kept no word.",
+      "type": "string"
+    },
+    "ShownJob": {
+      "description": "A job as `deadband status` shows it, which leaves out its command line.",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "The working directory of the job, or absent from an older client.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "The job's number in the daemon's queue, or absent from an older\ndaemon. A stuck row with the same number belongs to this job.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "label": {
+          "description": "The label that `--label` gave, or the program's name.",
+          "type": "string"
+        },
+        "lane": {
+          "description": "The lane the job waits in.",
+          "$ref": "#/$defs/Lane"
+        },
+        "pid": {
+          "description": "The process ID of the `deadband run` that asked for the job.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "short": {
+          "description": "The job's short command, at most three plain words such as `cargo\nnextest run`, or absent from an older daemon. It is empty when the\nrule kept no word of the command line.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Short"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "watched": {
+          "description": "Whether the daemon watches this job's process tree.",
+          "type": "boolean"
+        },
+        "workspace": {
+          "description": "The workspace the job runs in, or absent outside a workspace or from\nan older daemon.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "pid",
+        "lane"
+      ]
+    },
+    "Status": {
+      "description": "What `deadband status` prints: one sample of the machine, the free\nspace of the disk that holds the home directory, and the daemon's jobs.",
+      "type": "object",
+      "properties": {
+        "daemon": {
+          "description": "The daemon's running and waiting jobs, or `null` when no daemon\nanswers.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Jobs"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "daemon_state": {
+          "description": "Whether the daemon runs, or why it does not: its launchd agent is\nnot installed, not loaded, loaded but silent, or launchd could not be\nasked. It is absent when no daemon answers and deadband cannot say\nwhy, such as on a platform without launchd.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DaemonState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disk": {
+          "description": "The free and total space of the disk that holds the home directory,\nor `null` when it could not be read. The text gives the reason.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Disk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load_1m": {
+          "description": "The 1-minute load average.",
+          "type": "number",
+          "format": "double"
+        },
+        "memory_pressure": {
+          "description": "The kernel's memory pressure level.",
+          "$ref": "#/$defs/Pressure"
+        },
+        "swap_total_bytes": {
+          "description": "The bytes of swap the machine has.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "swap_used_bytes": {
+          "description": "The bytes of swap in use.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "load_1m",
+        "memory_pressure",
+        "swap_used_bytes",
+        "swap_total_bytes",
+        "disk",
+        "daemon"
+      ]
+    },
+    "StuckJob": {
+      "description": "A job that has shown no activity for the configured time.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The number of the running job that is stuck, which that job's row\nalso carries. An older daemon sends none.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "label": {
+          "description": "The job's label.",
+          "type": "string"
+        },
+        "pid": {
+          "description": "The process ID of the `deadband run` that asked for the job.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "quiet_seconds": {
+          "description": "How long the job has shown no activity, in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "label",
+        "pid",
+        "quiet_seconds"
+      ]
+    }
+  }
+}
