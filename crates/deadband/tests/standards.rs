@@ -17,13 +17,14 @@ use std::process::{Command, Output};
 /// The rules of crumbkit's standard that the `lane` job's clippy, tests and
 /// skill check judge, in the order the script prints them. KIT-1 and KIT-3
 /// are judged by a review in standards.toml instead.
-const LANE_RULES: [&str; 12] = [
+const LANE_RULES: [&str; 13] = [
     "KIT-2",
     "KIT-4",
     "KIT-5",
     "KIT-6",
     "KIT-7",
     "KIT-8",
+    "KIT-9",
     "KIT-USE-1",
     "KIT-USE-2",
     "KIT-DUR-1",
@@ -52,7 +53,7 @@ fn lane_ids() -> Vec<String> {
 /// is the job of ci.yml with that name, and the ruleset of main requires both.
 const GATES: [&str; 2] = ["lane", "macos"];
 
-/// Each profile of crumbkit 0.6.16 with the prefix of its rule ids. The
+/// Each profile of crumbkit 0.7.1 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`.
 const PROFILES: [(&str, &str); 5] = [
     ("crumbkit-durable", "KIT-DUR-"),
@@ -119,7 +120,7 @@ fn profile_of(rule: &str) -> &'static str {
                 .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
         })
         .map(|(profile, _)| *profile)
-        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.6.16"))
+        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.7.1"))
 }
 
 /// Returns the ids of the rules that the index standards/crumbkit.toml

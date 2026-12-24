@@ -36,6 +36,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   changes. Before, uninstall deleted whatever file was there. The hint of
   that refusal now says to run the deadband service command again, rather
   than `install`.
+- Each `/bin/launchctl` run now has a deadline of 60 seconds. A run that
+  has not exited by then is stopped. When that run is a `bootstrap`, a
+  `bootout` or the first `print`, `deadband service install` and
+  `deadband service uninstall` fail with a message that names the
+  launchctl command and the deadline, and `deadband status` reports that
+  it could not ask launchd. When install reloads the agent, it polls
+  `launchctl print` until launchd has unloaded the old daemon. A poll that
+  passes the deadline ends that wait as any failed poll does, and the
+  `launchctl bootstrap` that follows reports what launchd says. Before, a
+  launchctl that never returned held the command until someone stopped
+  it.
 
 ## [0.5.0] - 2026-12-16
 

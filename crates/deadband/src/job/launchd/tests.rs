@@ -1,7 +1,9 @@
 //! Tests of the pure parts of the launchctl runs: what an exit code of
 //! `launchctl print` means, and how a failed run reads.
 
-use super::{Printed, command_line, failed, loaded_from, output};
+use std::time::Duration;
+
+use super::{LAUNCHCTL_DEADLINE, Printed, command_line, failed, loaded_from, output};
 
 fn exited(code: i32, stderr: &str) -> Printed {
     Printed {
@@ -75,7 +77,7 @@ fn launchctl_output_past_the_limit_keeps_only_its_last_64_kib() {
         "head -c 1000000 /dev/zero | tr '\\0' a; printf tail >&2; exit 3",
     ];
 
-    let printed = output("/bin/sh", &words).expect("sh starts");
+    let printed = output("/bin/sh", &words, LAUNCHCTL_DEADLINE).expect("sh starts");
 
     assert!(
         printed.stdout.len() <= 64 * 1024,
@@ -88,4 +90,20 @@ fn launchctl_output_past_the_limit_keeps_only_its_last_64_kib() {
         failed("/bin/sh", &words, &printed).detail,
         "it exited with 3: tail"
     );
+}
+
+#[test]
+fn a_launchctl_run_past_its_deadline_is_stopped_and_fails_naming_the_deadline() {
+    let failure = output("/bin/sleep", &["60"], Duration::from_millis(200))
+        .expect_err("a run past its deadline fails");
+
+    assert_eq!(
+        failure.to_string(),
+        "sleep 60 failed: it ran past its deadline of 0.2 seconds, so deadband stopped it"
+    );
+}
+
+#[test]
+fn launchctl_runs_get_a_deadline_of_60_seconds() {
+    assert_eq!(LAUNCHCTL_DEADLINE, Duration::from_secs(60));
 }

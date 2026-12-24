@@ -63,6 +63,9 @@ pub fn run(
     cancel: &Cancel,
     on_timeout: impl Fn() + Send + Sync + 'static,
 ) -> io::Result<Ended> {
+    // no limit: the daemon leaves the on_stuck command running past its
+    // deadline and only notes it in its log, discards its output, and
+    // stops it through `cancel` when the daemon stops serving.
     let options = RunOptions::new()
         .stdin(Input::Bytes(Zeroizing::new(input)))
         .stdout(Capture::discard())
