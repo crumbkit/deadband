@@ -37,15 +37,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   that refusal now says to run the deadband service command again, rather
   than `install`.
 - Each `/bin/launchctl` run now has a deadline of 60 seconds. A run that
-  has not exited by then is stopped. `deadband service install` and
-  `deadband service uninstall` then fail with a message that names the
+  has not exited by then is stopped. When that run is a `bootstrap`, a
+  `bootout` or the first `print`, `deadband service install` and
+  `deadband service uninstall` fail with a message that names the
   launchctl command and the deadline, and `deadband status` reports that
-  it could not ask launchd. Before, a launchctl that never returned held
-  the command until someone stopped it.
-- deadband builds with crumbkit 0.7.1, and its adoption map and standards
-  index name the 0.7.1 release. The map binds crumbkit's new rule KIT-9,
-  which requires every child process start to have a deadline or a true
-  reason why it has none, and CI's `lane` job judges it.
+  it could not ask launchd. When install reloads the agent, it polls
+  `launchctl print` until launchd has unloaded the old daemon. A poll that
+  passes the deadline ends that wait as any failed poll does, and the
+  `launchctl bootstrap` that follows reports what launchd says. Before, a
+  launchctl that never returned held the command until someone stopped
+  it.
 
 ## [0.5.0] - 2026-12-16
 

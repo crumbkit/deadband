@@ -73,7 +73,7 @@ note = "deadband's one binary keeps a crumbkit-usage log: main.rs starts it befo
 rule = "KIT-9"
 owners = ["crates/deadband/src/job/launchd.rs", "crates/deadband/src/job/forward.rs", "crates/deadband/src/job/on_stuck.rs", "crates/deadband/src/job/wait.rs"]
 checks = ["check_process_starts, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
-note = "launchd.rs gives each /bin/launchctl run a deadline of 60 seconds. forward.rs starts the job of `deadband run`, which takes `no limit:` because it runs until it exits or its caller stops it. on_stuck.rs takes `no limit:` because the daemon leaves the on_stuck command running past its deadline and cancels it when the daemon stops serving. wait.rs takes `own limit:` because it stops waiting at its caller's deadline and each caller keeps at most MAX_OUTPUT bytes of standard output."
+note = "launchd.rs gives each /bin/launchctl run a deadline of 60 seconds. forward.rs starts the job of `deadband run`, which takes `no limit:` because it runs until it exits or its caller stops it. on_stuck.rs takes `no limit:` because the daemon leaves the on_stuck command running past its deadline and cancels it when the daemon stops serving. wait.rs, which starts the reclaimers and /bin/ps, takes `no limit:` because deadband never stops or signals a helper program, even past its deadline: a reclaimer stopped halfway could leave what it was stopping half stopped, and /bin/ps is setuid root. wait.rs bounds only its own wait, starts no second run until the first has exited, and each caller keeps at most MAX_OUTPUT bytes of standard output."
 
 [[binding]]
 rule = "KIT-USE-1"
