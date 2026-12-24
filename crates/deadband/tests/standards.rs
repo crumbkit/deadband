@@ -53,7 +53,7 @@ fn lane_ids() -> Vec<String> {
 /// is the job of ci.yml with that name, and the ruleset of main requires both.
 const GATES: [&str; 2] = ["lane", "macos"];
 
-/// Each profile of crumbkit 0.7.1 with the prefix of its rule ids. The
+/// Each profile of crumbkit 0.8.1 with the prefix of its rule ids. The
 /// `crumbkit` profile's ids are `KIT-<number>`.
 const PROFILES: [(&str, &str); 5] = [
     ("crumbkit-durable", "KIT-DUR-"),
@@ -120,7 +120,7 @@ fn profile_of(rule: &str) -> &'static str {
                 .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
         })
         .map(|(profile, _)| *profile)
-        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.7.1"))
+        .unwrap_or_else(|| panic!("{rule} belongs to no profile of crumbkit 0.8.1"))
 }
 
 /// Returns the ids of the rules that the index standards/crumbkit.toml

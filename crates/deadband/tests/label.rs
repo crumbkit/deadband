@@ -92,6 +92,10 @@ fn a_run_whose_label_holds_a_line_feed_is_admitted_and_status_lists_it_as_one_ro
             "echo started; cat",
         ],
     )
+    // The daemon names a job after the workspace that holds its folder, so
+    // the job runs from the temporary directory, which is in no workspace,
+    // and `status` names it by its label alone wherever the test runs.
+    .current_dir(std::env::temp_dir())
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())

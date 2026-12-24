@@ -28,11 +28,11 @@ cargo install --locked --path crates/deadband
 Cargo puts `deadband` in `~/.cargo/bin`.
 
 To publish a release, land a pull request that sets the new version in the
-workspace `Cargo.toml` and moves CHANGELOG.md's Unreleased entries under that
-version. Then tag the merge commit as `v<version>` and push the tag. The
-Release workflow, `.github/workflows/release.yml`, refuses a tag that differs
-from the version in `Cargo.toml`, runs the advisory check and the tests,
-builds the archives and attaches them to the release.
+workspace `Cargo.toml`, moves CHANGELOG.md's Unreleased entries under it and
+commits what `RELEASED_SHAPES=freeze cargo test -p deadband released` writes.
+Then tag the merge commit as `v<version>` and push the tag. The Release
+workflow refuses a tag that differs from the version in `Cargo.toml`, runs
+the advisory check and the tests, builds the archives and attaches them.
 
 ## Running jobs through the daemon
 
