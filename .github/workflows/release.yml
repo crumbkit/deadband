@@ -17,7 +17,7 @@
 #
 # Before that pull request merges, its branch runs
 # `RELEASED_SHAPES=freeze cargo test -p deadband released` and commits the
-# files that it changes under crates/deadband/tests/released. The released
+# files that it changes under crates/deadband/tests. The released
 # shape check of crates/deadband/tests/conventions.rs then compares each
 # later schema with the schemas of that release (crumbkit's KIT-4).
 #
