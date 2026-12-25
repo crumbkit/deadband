@@ -43,7 +43,7 @@ note = "Each failure derives or implements crumbkit's Failure, and each code's a
 rule = "KIT-4"
 owners = ["crates/deadband/tests/golden/schemas", "crates/deadband/tests/released"]
 checks = ["check_schema_goldens and check_released_shapes, through crumbkit_test::conventions! in crates/deadband/tests/conventions.rs"]
-note = "Each document's schema is pinned in a golden file under crates/deadband/tests/golden/schemas, and crates/deadband/tests/released holds the schemas of the last release, v0.5.0, which each later schema may only extend with an optional field."
+note = "Each document's schema is pinned in a golden file under crates/deadband/tests/golden/schemas, and crates/deadband/tests/released holds the schemas of the last release, v0.6.0, which each later schema may only extend with an optional field."
 
 [[binding]]
 rule = "KIT-5"
