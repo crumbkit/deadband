@@ -55,6 +55,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   launchctl that never returned held the command until someone stopped
   it.
 
+### Fixed
+
+- On macOS, a running job whose daemon closes the connection is counted by
+  the next daemon within about a second. Before, macOS could miss the
+  closing, and the job went uncounted until the old connection closed.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added
