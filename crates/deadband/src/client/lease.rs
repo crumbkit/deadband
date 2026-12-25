@@ -9,6 +9,11 @@
 //! [`RETRY_EVERY`] to connect and send [`Request::Seat`]. A new daemon then
 //! counts the job at once.
 //!
+//! The read gives up its wait once per [`RECHECK_EVERY`] and starts again.
+//! macOS can leave a read asleep when the other end shuts the connection
+//! down just as the read goes to sleep, and only a new read then sees the
+//! shutdown.
+//!
 //! This is a soft limit. A new daemon can admit a job in the moment before
 //! the running jobs have seated themselves, which lasts at most about one
 //! [`RETRY_EVERY`] after it starts listening. Closing that gap would need
@@ -20,7 +25,7 @@
 //! restarted daemon will not count the job.
 
 use std::fmt;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
@@ -32,13 +37,17 @@ use std::time::{Duration, Instant};
 use super::connect;
 use crate::admit::Threads;
 use crate::probe::ChildUsage;
-use crate::protocol::{Ago, Job, Reply, Request, read_line, write_line};
+use crate::protocol::{Ago, Job, MAX_LINE, Reply, Request, write_line};
 use crate::spawn;
 use crate::stuck::{active_line, still_line, stuck_line};
 
 /// How long the watcher waits before each try to reach a daemon. A daemon
 /// that never returns costs one failed connection per this length of time.
 const RETRY_EVERY: Duration = Duration::from_millis(100);
+
+/// How long the watcher's read waits before it looks again, which is the
+/// most that a wakeup macOS misses can delay the watcher.
+const RECHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// How long the watcher waits to write its seat. A daemon that takes no
 /// line in this time counts as gone.
@@ -203,9 +212,9 @@ impl Seat {
     /// shuts the connection down, marks the job as ended and wakes the
     /// watcher, all in one hold of the lock, so the watcher cannot install
     /// a connection between the write and the shutdown. Shutting the
-    /// connection down also ends the watcher's blocked read, so the
-    /// watcher's clone cannot keep the connection open. A seat that has
-    /// already ended stays as it is.
+    /// connection down also ends the watcher's blocked read, or its next
+    /// [`RECHECK_EVERY`] does, so the watcher's clone cannot keep the
+    /// connection open. A seat that has already ended stays as it is.
     pub(super) fn end(&self, done: Option<&Request>) {
         let mut state = self.lock();
         if let SeatState::Held(stream) = &*state {
@@ -216,6 +225,11 @@ impl Seat {
         }
         *state = SeatState::Ended;
         self.changed.notify_all();
+    }
+
+    /// Reports whether the job has ended.
+    fn ended(&self) -> bool {
+        matches!(*self.lock(), SeatState::Ended)
     }
 
     /// Drops the current connection unless the job has ended.
@@ -275,10 +289,10 @@ impl Watcher {
     /// the next daemon, and repeats until the job ends.
     fn run(self, mut read: UnixStream) {
         loop {
-            // The first answer's read timeout may still be set on this
-            // connection. macOS refuses this call once the peer has
-            // closed, and the read then returns at once.
-            let _ = read.set_read_timeout(None);
+            // This replaces the first answer's read timeout. macOS refuses
+            // this call once the peer has closed, and the read then returns
+            // at once.
+            let _ = read.set_read_timeout(Some(RECHECK_EVERY));
             self.listen(read);
             // Both handles of the old connection close before this point, so
             // the old daemon has freed the place before a new connection
@@ -291,17 +305,38 @@ impl Watcher {
         }
     }
 
-    /// Reads the daemon's lines until the connection closes, and passes the
-    /// ones about the job's activity to the notices. A line that cannot be
-    /// parsed is ignored, and only end of file or a read error counts as the
-    /// connection closing.
+    /// Reads the daemon's lines until the connection closes or the job
+    /// ends, and passes the ones about the job's activity to the notices. A
+    /// line that cannot be parsed, or that is longer than [`MAX_LINE`], is
+    /// ignored. A read that gives up its wait keeps the part of a line it
+    /// read, and the next read goes on with it.
     fn listen(&self, read: UnixStream) {
         let mut reader = BufReader::new(read);
+        let mut line = Vec::new();
         loop {
-            match read_line::<Reply>(&mut reader) {
-                Ok(Some(reply)) => self.tell(&reply),
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
-                Ok(None) | Err(_) => return,
+            let room = (MAX_LINE + 1).saturating_sub(line.len() as u64);
+            match (&mut reader).take(room).read_until(b'\n', &mut line) {
+                // The end of the connection.
+                Ok(0) => return,
+                Ok(_) if line.ends_with(b"\n") || line.len() as u64 > MAX_LINE => {
+                    if let Ok(reply) = serde_json::from_slice::<Reply>(&line) {
+                        self.tell(&reply);
+                    }
+                    line.clear();
+                }
+                // The rest of the line comes with the next read.
+                Ok(_) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    if self.seat.ended() {
+                        return;
+                    }
+                }
+                Err(_) => return,
             }
         }
     }
