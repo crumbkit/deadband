@@ -6,54 +6,30 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 
-- deadband keeps a usage log: each run appends one line to
-  `~/.local/state/deadband/usage.jsonl` (under `$XDG_STATE_HOME` when it is
-  set). The line records the command, the names of the flags typed, the
-  exit code and the time taken, and never a value typed, so a `--label` and
-  the command after `deadband run --` stay out of it. Past 10 MB, the next
-  run keeps the newest 5 MB. `DEADBAND_USAGE_LOG=off` turns the log off.
-  The README says what a line holds.
+- deadband keeps a usage log of each command it runs, with the names of the
+  flags typed and never their values. `DEADBAND_USAGE_LOG=off` turns it off,
+  and the README says what a line holds.
 - `deadband self usage`, `deadband self figures list`, `deadband self runs
   list` and `deadband self runs export` read the usage log back.
 
 ### Changed
 
-- deadband builds with crumbkit 0.8.1. Every document deadband prints is
-  unchanged. The schema that `deadband schemas show
-  deadband/commands-list/v1` prints gains the optional property
-  `value_optional` from crumbkit 0.8.0, which marks a flag whose value may
-  be left out; no deadband flag is one. crates/deadband/tests/released
-  holds the document schemas of v0.5.0, and the tests fail when a later
-  schema changes one in more than a new optional field.
-- The `on_stuck` command now runs in a process group of its own. When it
-  exits, deadband stops every process it left running in that group, such
-  as a helper it started in the background. Before, such a helper kept
-  running after the command exited. When the daemon stops serving, it
-  kills the group of each `on_stuck` command that still runs. If the
-  daemon crashes, a running command's group survives.
-- deadband keeps only the last 64 KiB of each output stream of a
-  `launchctl` run, so a `launchctl` that prints without end cannot fill
-  deadband's memory.
+- deadband builds with crumbkit 0.8.1, and every document it prints is
+  unchanged. The `deadband/commands-list/v1` schema gains the optional
+  property `value_optional`.
+- When an `on_stuck` command exits, deadband stops any process that the
+  command left running in the background.
+- deadband keeps only the last 64 KiB of each output stream of a `launchctl`
+  run.
 - `deadband service uninstall` deletes the file at the plist's path only
-  when it is an XML property list, as `deadband service install` already
-  requires. Any other file there is refused with the code
-  `deadband::service::plist_unreadable` and kept, and nothing else
-  changes. Before, uninstall deleted whatever file was there. The hint of
-  that refusal now says to run the deadband service command again, rather
-  than `install`.
-- Each `/bin/launchctl` run now has a deadline of 60 seconds. A run that
-  has not exited by then is stopped. When that run is a `bootstrap`, a
-  `bootout` or the first `print`, `deadband service install` and
-  `deadband service uninstall` fail with a message that names the
-  launchctl command and the deadline, and `deadband status` reports that
-  it could not ask launchd. When install reloads the agent, it polls
-  `launchctl print` until launchd has unloaded the old daemon. A poll that
-  passes the deadline ends that wait as any failed poll does, and the
-  `launchctl bootstrap` that follows reports what launchd says. Before, a
-  launchctl that never returned held the command until someone stopped
-  it.
+  when it is a property list, and refuses to delete any other file.
+- Each `launchctl` run has a deadline of 60 seconds, so a `launchctl` that
+  never returns no longer holds `deadband service install`, `deadband service
+  uninstall` or `deadband status`.
 
 ### Fixed
 
