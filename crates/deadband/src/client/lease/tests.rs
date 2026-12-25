@@ -236,7 +236,8 @@ fn the_watcher_waits_on_its_connection_for_at_most_one_recheck_at_a_time() {
     loop {
         let timeout = probe.read_timeout().expect("the timeout reads");
         if let Some(timeout) = timeout {
-            assert!(timeout <= RECHECK_EVERY, "{timeout:?}");
+            // A literal, so the test fails if RECHECK_EVERY grows.
+            assert!(timeout <= Duration::from_secs(1), "{timeout:?}");
             return;
         }
         assert!(

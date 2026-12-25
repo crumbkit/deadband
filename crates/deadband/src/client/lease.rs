@@ -307,9 +307,11 @@ impl Watcher {
 
     /// Reads the daemon's lines until the connection closes or the job
     /// ends, and passes the ones about the job's activity to the notices. A
-    /// line that cannot be parsed, or that is longer than [`MAX_LINE`], is
-    /// ignored. A read that gives up its wait keeps the part of a line it
-    /// read, and the next read goes on with it.
+    /// line that cannot be parsed is ignored. Of a line longer than
+    /// [`MAX_LINE`], the watcher parses the first [`MAX_LINE`] bytes and one
+    /// more, as one line, and reads the rest as further lines. The daemon
+    /// never sends such a line. A read that gives up its wait keeps the part
+    /// of a line it read, and the next read goes on with it.
     fn listen(&self, read: UnixStream) {
         let mut reader = BufReader::new(read);
         let mut line = Vec::new();
@@ -324,7 +326,8 @@ impl Watcher {
                     }
                     line.clear();
                 }
-                // The rest of the line comes with the next read.
+                // A last line with no newline, which is dropped: the
+                // connection has ended, and the next read returns the end.
                 Ok(_) => {}
                 Err(error)
                     if matches!(
