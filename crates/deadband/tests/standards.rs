@@ -1,10 +1,9 @@
 //! The checks that deadband's standards.toml adopts the rules of crumbkit's
-//! standard for each crumbkit crate deadband uses, that
-//! scripts/compliance-results.sh gives each rule that the `lane` job checks
-//! that job's result, and that it gives each case of the suite `gates` the
-//! result of the case's own job, which runs in every run that reports. It
-//! also holds the check of BASE-21, that no production `.rs` file is longer
-//! than 1,000 lines.
+//! standard for each crumbkit crate deadband uses, that its `[[job]]` entries
+//! give each rule that the `lane` job checks that job's result, and that they
+//! give each case of the suite `gates` the result of the case's own job,
+//! which runs in every run that reports. It also holds the check of BASE-21,
+//! that no production `.rs` file is longer than 1,000 lines.
 
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
@@ -15,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The rules of crumbkit's standard that the `lane` job's clippy, tests and
-/// skill check judge, in the order the script prints them. KIT-1 and KIT-3
-/// are judged by a review in standards.toml instead.
+/// skill check judge, in the order the `lane` job's `[[job]]` lists them.
+/// KIT-1 and KIT-3 are judged by a review in standards.toml instead.
 const LANE_RULES: [&str; 13] = [
     "KIT-2",
     "KIT-4",
@@ -34,13 +33,14 @@ const LANE_RULES: [&str; 13] = [
 ];
 
 /// The rules of the Rust standards that the `lane` job's clippy and tests
-/// judge, in the order the script prints them, after [`LANE_RULES`].
+/// judge, in the order the `lane` job's `[[job]]` lists them, after
+/// [`LANE_RULES`].
 /// rust-standards.toml binds each of them, and BASE-58, whose pin trew
 /// judges.
 const RUST_LANE_RULES: [&str; 4] = ["BASE-5", "BASE-21", "BASE-50", "DUR-4"];
 
-/// The id of each rule that the script gives the `lane` job's result, in the
-/// order it prints them.
+/// The id of each rule that the `lane` job's result judges, in the order its
+/// `[[job]]` lists them.
 fn lane_ids() -> Vec<String> {
     let kit = LANE_RULES.iter().map(|rule| format!("crumbkit/{rule}"));
     let rust = RUST_LANE_RULES
@@ -49,8 +49,9 @@ fn lane_ids() -> Vec<String> {
     kit.chain(rust).collect()
 }
 
-/// The cases of the suite `gates`, in the order the script prints them. Each
-/// is the job of ci.yml with that name, and the ruleset of main requires both.
+/// The cases of the suite `gates`. Each is the job of ci.yml with that name,
+/// which a `[[job]]` of standards.toml names, and the ruleset of main
+/// requires both.
 const GATES: [&str; 2] = ["lane", "macos"];
 
 /// Each profile of crumbkit 0.8.1 with the prefix of its rule ids. The
@@ -553,151 +554,8 @@ fn repo_standards_toml_binds_repo_1_to_agents_md_with_no_exception() {
     );
 }
 
-/// Runs scripts/compliance-results.sh with `args`.
-fn script(args: &[&str]) -> Output {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the script as CI's results job does"
-    )]
-    let mut command = Command::new("sh");
-    command
-        .arg(root().join("scripts/compliance-results.sh"))
-        .args(args)
-        .env_clear();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the script as CI's results job does"
-    )]
-    let output = command.output();
-    output.expect("sh starts")
-}
-
-/// Returns the results document that the script prints for `args`.
-fn results(args: &[&str]) -> serde_json::Value {
-    let output = script(args);
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).expect("the script prints JSON")
-}
-
-/// Returns the entries of `document`, one for each rule.
-fn entries(document: &serde_json::Value) -> Vec<serde_json::Value> {
-    assert_eq!(document["schema"], "trew/results/v1");
-    document["rules"].as_array().expect("a rules array").clone()
-}
-
-/// Returns the ids of the crumbkit rules that the `lane` job checks and of
-/// the cases of the suite `gates`, in the order the script prints them.
-fn printed_ids() -> Vec<String> {
-    let cases = GATES.iter().map(|case| format!("gates/{case}"));
-    lane_ids().into_iter().chain(cases).collect()
-}
-
-/// Returns the entry of `document` whose id is `id`.
-fn entry(document: &serde_json::Value, id: &str) -> serde_json::Value {
-    entries(document)
-        .into_iter()
-        .find(|entry| entry["id"] == id)
-        .unwrap_or_else(|| panic!("the script prints no {id}: {document}"))
-}
-
 #[test]
-fn the_script_prints_each_lane_checked_rule_and_then_each_case_of_the_gates_once() {
-    for result in ["success", "failure", "cancelled", "skipped"] {
-        let document = results(&[&format!("lane={result}"), &format!("macos={result}")]);
-        let ids: Vec<String> = entries(&document)
-            .iter()
-            .map(|entry| entry["id"].as_str().expect("an id").to_owned())
-            .collect();
-        assert_eq!(ids, printed_ids(), "{result}");
-    }
-}
-
-#[test]
-fn the_script_gives_each_lane_checked_rule_the_lane_jobs_result() {
-    for (result, expected) in [("success", "pass"), ("failure", "fail")] {
-        // The macos job has the other result, so a rule that took it fails.
-        let other = if result == "success" {
-            "failure"
-        } else {
-            "success"
-        };
-        let document = results(&[&format!("lane={result}"), &format!("macos={other}")]);
-        for id in lane_ids() {
-            let entry = entry(&document, &id);
-            assert_eq!(entry["result"], expected, "{entry}");
-        }
-    }
-}
-
-#[test]
-fn the_script_marks_each_rule_not_run_when_the_lane_job_did_not_finish() {
-    for result in ["skipped", "cancelled"] {
-        let document = results(&[&format!("lane={result}"), "macos=success"]);
-        for id in lane_ids() {
-            let entry = entry(&document, &id);
-            assert_eq!(entry["result"], "not_run", "{entry}");
-            assert_eq!(
-                entry["code"],
-                format!("deadband::lanes::{result}"),
-                "{entry}"
-            );
-        }
-    }
-}
-
-#[test]
-fn the_script_passes_a_case_of_the_gates_only_when_its_own_job_succeeded() {
-    for case in GATES {
-        for (result, expected, code) in [
-            ("success", "pass", None),
-            ("failure", "fail", None),
-            ("cancelled", "not_run", Some("deadband::lanes::cancelled")),
-            ("skipped", "not_run", Some("deadband::lanes::skipped")),
-        ] {
-            let args: Vec<String> = GATES
-                .iter()
-                .map(|job| {
-                    let given = if *job == case { result } else { "success" };
-                    format!("{job}={given}")
-                })
-                .collect();
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let document = results(&args);
-            for other in GATES {
-                let entry = entry(&document, &format!("gates/{other}"));
-                if other == case {
-                    assert_eq!(entry["result"], expected, "{args:?}: {entry}");
-                    assert_eq!(entry["code"].as_str(), code, "{args:?}: {entry}");
-                } else {
-                    assert_eq!(entry["result"], "pass", "{args:?}: {entry}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_script_refuses_a_missing_repeated_or_unknown_lane_and_admits_each_lane_once() {
-    for args in [
-        &[][..],
-        &["lane=success"][..],
-        &["macos=success"][..],
-        &["lane=success", "macos=success", "lane=success"][..],
-        &["lane=success", "macos=success", "overhead=success"][..],
-        &["lane=success", "macos=done"][..],
-        &["lane=success", "macos="][..],
-    ] {
-        let output = script(args);
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        assert!(!output.stderr.is_empty(), "{args:?}: {output:?}");
-    }
-    let output = script(&["lane=success", "macos=success"]);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-}
-
-#[test]
-fn standards_toml_declares_the_suite_gates_with_the_cases_that_the_script_prints() {
+fn standards_toml_declares_the_suite_gates_with_a_case_for_each_required_job() {
     let standards = table("standards.toml");
     let suites = tables(&standards, "suite");
     let [suite] = suites.as_slice() else {
@@ -738,22 +596,115 @@ fn ci() -> String {
     std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("ci.yml is readable")
 }
 
+/// Returns the ids that the `[[job]]` of standards.toml named `name` judges,
+/// in the order it lists them.
+fn judges(name: &str) -> Vec<String> {
+    let standards = table("standards.toml");
+    let jobs = tables(&standards, "job");
+    let found: Vec<&&toml::Table> = jobs
+        .iter()
+        .filter(|job| string(job, "name") == name)
+        .collect();
+    let [job] = found.as_slice() else {
+        panic!("standards.toml has one `[[job]]` named `{name}`: {jobs:?}");
+    };
+    job.get("judges")
+        .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| panic!("the `[[job]]` `{name}` lists its judges: {job:?}"))
+        .iter()
+        .map(|id| id.as_str().expect("each judged id is a string").to_owned())
+        .collect()
+}
+
 #[test]
-fn the_results_job_needs_each_case_of_the_gates_and_gives_the_script_its_result() {
+fn standards_toml_has_a_job_for_each_case_of_the_gates_and_no_other() {
+    let standards = table("standards.toml");
+    assert_eq!(
+        string(&standards, "schema"),
+        "trew/standards/v3",
+        "`[[job]]` needs trew/standards/v3"
+    );
+    let names: Vec<&str> = tables(&standards, "job")
+        .into_iter()
+        .map(|job| string(job, "name"))
+        .collect();
+    assert_eq!(names, GATES);
+}
+
+#[test]
+fn the_lane_job_judges_each_lane_checked_rule_and_its_own_case_of_the_gates() {
+    let expected: Vec<String> = lane_ids()
+        .into_iter()
+        .chain(["gates/lane".to_owned()])
+        .collect();
+    assert_eq!(judges("lane"), expected);
+}
+
+#[test]
+fn the_macos_job_judges_only_its_own_case_of_the_gates() {
+    assert_eq!(judges("macos"), vec!["gates/macos".to_owned()]);
+}
+
+/// Returns the text of the `if` of the job whose lines are `lines`: the
+/// line of its `if:` key and each line indented further below it.
+fn job_if(lines: &[&str]) -> String {
+    let guard: Vec<&str> = lines
+        .iter()
+        .skip_while(|line| !line.starts_with("    if:"))
+        .enumerate()
+        .take_while(|(index, line)| *index == 0 || line.starts_with("     "))
+        .map(|(_, line)| line.trim())
+        .collect();
+    assert!(!guard.is_empty(), "the job has no `if`: {lines:?}");
+    guard.join(" ")
+}
+
+#[test]
+fn the_compliance_job_needs_each_case_of_the_gates_and_passes_trew_its_needs() {
     let ci = ci();
-    let results = job_lines(&ci, "results");
+    let compliance = job_lines(&ci, "compliance");
     let needs = format!("    needs: [{}]", GATES.join(", "));
-    assert!(results.contains(&needs.as_str()), "no `{needs}`");
-    for case in GATES {
-        let variable = case.to_uppercase();
-        let env = format!("{variable}: ${{{{ needs.{case}.result }}}}");
-        assert!(results.iter().any(|line| line.trim() == env), "no `{env}`");
-        let argument = format!("\"{case}=${variable}\"");
+    assert!(
+        compliance.contains(&needs.as_str()),
+        "no `{needs}`: {compliance:?}"
+    );
+    assert!(
+        compliance
+            .iter()
+            .any(|line| line.trim() == "needs: ${{ toJSON(needs) }}"),
+        "the `compliance` job passes trew no `toJSON(needs)`: {compliance:?}"
+    );
+    let guard = job_if(&compliance);
+    assert!(
+        guard.contains("!cancelled()") && !guard.contains(".result"),
+        "the `compliance` job runs whatever the needed jobs' results, so a failing lane shows \
+         as failing rules on the page: {guard}"
+    );
+    for exclusion in [
+        "github.event_name != 'pull_request'",
+        "github.event_name != 'merge_group'",
+        "github.ref == 'refs/heads/main'",
+    ] {
         assert!(
-            results.iter().any(|line| line.contains(&argument)),
-            "no `{argument}`"
+            guard.contains(exclusion),
+            "the `compliance` job publishes the report only from runs on main that are not a \
+             pull request or the merge queue, so its `if` holds `{exclusion}`: {guard}"
         );
     }
+    assert!(
+        !compliance
+            .iter()
+            .any(|line| line.contains("results-artifact")),
+        "trew writes the jobs' results itself: {compliance:?}"
+    );
+    assert!(
+        !ci.lines().any(|line| line == "  results:"),
+        "ci.yml keeps the `results` job that trew replaced"
+    );
+    assert!(
+        !root().join("scripts/compliance-results.sh").exists(),
+        "scripts/compliance-results.sh is left although trew writes the jobs' results"
+    );
 }
 
 #[test]

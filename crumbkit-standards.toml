@@ -15,8 +15,8 @@ profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills
 
 # One binding for each rule of the adopted profiles, so `trew report` lists
 # each rule with where deadband meets it. CI's `lane` job judges every rule
-# but KIT-1 and KIT-3 through scripts/compliance-results.sh, and a review in
-# standards.toml judges those two.
+# but KIT-1 and KIT-3 through its `[[job]]` in standards.toml, and a review
+# in standards.toml judges those two.
 
 [[binding]]
 rule = "KIT-1"

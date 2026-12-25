@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- deadband's compliance report now takes the results of the CI checks
+  `lane` and `macos` from trew. A check that did not finish leaves its
+  rules `not_run` with the code `trew::lanes::<result>`.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
