@@ -12,7 +12,7 @@
 # [[not_applicable]] reads as declared, and any other reads not_reported.
 # The map's commit moves only with a standards upgrade, which is a change
 # of its own.
-schema = "trew/standards/v2"
+schema = "trew/standards/v3"
 repository = "crumbkit/deadband"
 set = "crumbkit/standards"
 
@@ -37,26 +37,58 @@ file = "repo-standards.toml"
 index = "standards/repo-standards.toml"
 
 # The jobs of .github/workflows/ci.yml that the ruleset of main requires, as
-# one result, which the report counts in the concern group Tests. CI's
-# `results` job gives each case its job's result through
-# scripts/compliance-results.sh. A job that becomes required gets a case
-# here, a lane in the script and a place in the `results` job's `needs`, and
-# it runs on the daily schedule too, because that run uploads a report.
+# one result, which the report counts in the concern group Tests. Each case
+# takes its job's result through the job's `[[job]]` below. A job that
+# becomes required gets a case here, a `[[job]]` and a place in the
+# `compliance` job's `needs`, and it runs on the daily schedule too, because
+# that run uploads a report.
 [[suite]]
 name = "gates"
 groups = ["testing"]
 cases = ["lane", "macos"]
 
+# Each `[[job]]` names a job of .github/workflows/ci.yml and the rules and
+# cases its result judges. The `compliance` job passes GitHub's `needs` to
+# trew's compliance.yml, whose `trew results from-jobs` gives each of them
+# that result: success passes, failure fails, and a job that was cancelled,
+# skipped or abandoned leaves them not_run.
+#
 # The `lane` job's clippy, tests and skill check judge KIT-2, KIT-4, KIT-5,
-# KIT-6, KIT-7, KIT-8, KIT-USE-1, KIT-USE-2, KIT-DUR-1, KIT-DUR-2,
-# KIT-PROC-1 and KIT-SKILL-1, so CI's
-# `results` job gives each of them the `lane` job's result through
-# scripts/compliance-results.sh. The same job's clippy and tests judge the
+# KIT-6, KIT-7, KIT-8, KIT-9, KIT-USE-1, KIT-USE-2, KIT-DUR-1, KIT-DUR-2,
+# KIT-PROC-1 and KIT-SKILL-1. The same job's clippy and tests judge the
 # Rust standards' BASE-5, BASE-21, BASE-50 and DUR-4, which
-# rust-standards.toml binds to them, so each takes that result too. No lane
-# checks KIT-1 and KIT-3 in full, so
-# each has a review here: the review of the pull request that adopted
-# crumbkit 0.6.5's standard checked each against deadband's code. A row
+# rust-standards.toml binds to them.
+[[job]]
+name = "lane"
+judges = [
+  "crumbkit/KIT-2",
+  "crumbkit/KIT-4",
+  "crumbkit/KIT-5",
+  "crumbkit/KIT-6",
+  "crumbkit/KIT-7",
+  "crumbkit/KIT-8",
+  "crumbkit/KIT-9",
+  "crumbkit/KIT-USE-1",
+  "crumbkit/KIT-USE-2",
+  "crumbkit/KIT-DUR-1",
+  "crumbkit/KIT-DUR-2",
+  "crumbkit/KIT-PROC-1",
+  "crumbkit/KIT-SKILL-1",
+  "rust-standards/BASE-5",
+  "rust-standards/BASE-21",
+  "rust-standards/BASE-50",
+  "rust-standards/DUR-4",
+  "gates/lane",
+]
+
+# The `macos` job compiles, lints and tests the macOS reader of the probe.
+[[job]]
+name = "macos"
+judges = ["gates/macos"]
+
+# No lane checks KIT-1 and KIT-3 in full, so each has a review here: the
+# review of the pull request that adopted crumbkit 0.6.5's standard checked
+# each against deadband's code. A row
 # turns stale after 90 days; nothing in deadband asks for a new review
 # sooner, so a change to one of these rules or to the code it binds needs
 # one by hand.
