@@ -57,9 +57,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- On macOS, a running job whose daemon closes the connection is counted by
-  the next daemon within about a second. Before, macOS could miss the
-  closing, and the job went uncounted until the old connection closed.
+- On macOS, the next daemon counts a running job within about a second
+  after the old daemon closes its connection.
 
 ## [0.5.0] - 2026-12-16
 
