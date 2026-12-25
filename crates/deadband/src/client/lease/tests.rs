@@ -212,3 +212,37 @@ fn a_seat_write_that_fails_leaves_the_seat_lost() {
 
     assert!(matches!(*lease.seat.lock(), SeatState::Lost));
 }
+
+/// Lets `length` pass. The channel's sender stays alive, so the receive
+/// always takes the whole length.
+fn pause(length: Duration) {
+    let (_sender, never) = mpsc::channel::<()>();
+    let _ = never.recv_timeout(length);
+}
+
+/// macOS can leave a read asleep when the other end shuts the connection
+/// down at the moment the read goes to sleep: the read then wakes only when
+/// the connection closes. No test can make the kernel miss that wakeup on
+/// demand, so this test checks what bounds the cost of a missed one: the
+/// watcher's read gives up its wait at least once a second, and the next
+/// read sees the shutdown at once.
+#[test]
+fn the_watcher_waits_on_its_connection_for_at_most_one_second_at_a_time() {
+    let (client, _daemon) = UnixStream::pair().expect("the pair connects");
+    // Both handles share one socket, so this one shows the watcher's timeout.
+    let probe = client.try_clone().expect("the stream clones");
+    let _lease = Lease::watched(client, Threads::new(1), &socket_path(), &job(), None);
+    let deadline = crate::clock::now() + WITHIN;
+    loop {
+        let timeout = probe.read_timeout().expect("the timeout reads");
+        if let Some(timeout) = timeout {
+            assert!(timeout <= Duration::from_secs(1), "{timeout:?}");
+            return;
+        }
+        assert!(
+            crate::clock::now() < deadline,
+            "the watcher waits on its connection with no limit"
+        );
+        pause(Duration::from_millis(1));
+    }
+}
