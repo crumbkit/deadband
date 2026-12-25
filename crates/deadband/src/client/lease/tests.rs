@@ -7,9 +7,9 @@ use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use super::{Lease, Notices, Seat, SeatState, UNWATCHED};
+use super::{Lease, Notices, RECHECK_EVERY, Seat, SeatState, UNWATCHED};
 use crate::admit::{Lane, Threads};
-use crate::protocol::{Ago, Job, Label, Request, read_line};
+use crate::protocol::{Ago, Job, Label, Reply, Request, read_line, write_line};
 use crate::testing::socket_path;
 
 /// How long a test waits for a line that must arrive.
@@ -211,4 +211,68 @@ fn a_seat_write_that_fails_leaves_the_seat_lost() {
     assert!(!lease.seat.install(new, &seat_request()));
 
     assert!(matches!(*lease.seat.lock(), SeatState::Lost));
+}
+
+/// Lets `length` pass. The channel's sender stays alive, so the receive
+/// always takes the whole length.
+fn pause(length: Duration) {
+    let (_sender, never) = mpsc::channel::<()>();
+    let _ = never.recv_timeout(length);
+}
+
+/// macOS can leave a read asleep when the other end shuts the connection
+/// down at the moment the read goes to sleep: the read then wakes only when
+/// the connection closes. No test can make the kernel miss that wakeup on
+/// demand, so this test checks what bounds the cost of a missed one: the
+/// watcher's read gives up its wait at least once per [`RECHECK_EVERY`],
+/// and the next read sees the shutdown at once.
+#[test]
+fn the_watcher_waits_on_its_connection_for_at_most_one_recheck_at_a_time() {
+    let (client, _daemon) = UnixStream::pair().expect("the pair connects");
+    // Both handles share one socket, so this one shows the watcher's timeout.
+    let probe = client.try_clone().expect("the stream clones");
+    let _lease = Lease::watched(client, Threads::new(1), &socket_path(), &job(), None);
+    let deadline = crate::clock::now() + WITHIN;
+    loop {
+        let timeout = probe.read_timeout().expect("the timeout reads");
+        if let Some(timeout) = timeout {
+            // A literal, so the test fails if RECHECK_EVERY grows.
+            assert!(timeout <= Duration::from_secs(1), "{timeout:?}");
+            return;
+        }
+        assert!(
+            crate::clock::now() < deadline,
+            "the watcher waits on its connection with no limit"
+        );
+        pause(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_line_split_across_a_recheck_reaches_the_notices_whole() {
+    let (client, mut daemon) = UnixStream::pair().expect("the pair connects");
+    let (sender, lines) = mpsc::channel();
+    let sender = Mutex::new(sender);
+    let notices = Notices::new(move |line| {
+        let _ = crate::lock::take(&sender).send(line.to_owned());
+    });
+    let _lease = Lease::watched(
+        client,
+        Threads::new(1),
+        &socket_path(),
+        &job(),
+        Some(&notices),
+    );
+    let quiet = Ago::from_millis(90_000);
+    let mut line = Vec::new();
+    write_line(&mut line, &Reply::Active { quiet }).expect("the line writes");
+    let (first, rest) = line.split_at(line.len() / 2);
+    std::io::Write::write_all(&mut daemon, first).expect("the first part writes");
+    // The watcher's read gives up its wait while it holds the first part.
+    pause(RECHECK_EVERY + RECHECK_EVERY / 2);
+    std::io::Write::write_all(&mut daemon, rest).expect("the rest writes");
+    assert_eq!(
+        lines.recv_timeout(WITHIN).as_deref(),
+        Ok(crate::stuck::active_line(quiet.duration()).as_str())
+    );
 }
