@@ -512,8 +512,8 @@ fn ci_job(name: &str) -> String {
 }
 
 #[test]
-fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_v0_5_0() {
-    let call = "uses: crumbkit/trew/.github/workflows/compliance.yml@725528da81a527b19b0bca7a61ceaf28d1b570da";
+fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_v0_9_0() {
+    let call = "uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2";
     let standards = ci_job("standards");
     assert!(
         standards.contains("    if: github.event_name == 'pull_request'"),
@@ -521,7 +521,7 @@ fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_
     );
     assert!(
         standards.contains(call),
-        "the `standards` job calls trew's compliance.yml at v0.5.0: {standards}"
+        "the `standards` job calls trew's compliance.yml at v0.9.0: {standards}"
     );
     assert!(
         standards.contains("      gate: true"),
@@ -530,7 +530,7 @@ fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_
     let compliance = ci_job("compliance");
     assert!(
         compliance.contains(call),
-        "the `compliance` job calls trew's compliance.yml at v0.5.0: {compliance}"
+        "the `compliance` job calls trew's compliance.yml at v0.9.0: {compliance}"
     );
 }
 
