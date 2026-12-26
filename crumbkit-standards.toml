@@ -6,7 +6,7 @@
 # this table and the index together.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.8.1", commit = "ea450274b8bdad58b55e95a178a93b00dbb3f569" }
+standards = { version = "0.9.1", commit = "b60a10dd6da1de5f0a7c85d82f95c5e86d0df9e3" }
 
 # crates/deadband/Cargo.toml names crumbkit, crumbkit-durable,
 # crumbkit-process, crumbkit-skills and crumbkit-usage, and crumbkit-test as
