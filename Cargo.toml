@@ -54,3 +54,16 @@ enum_glob_use = "deny"                   # BASE-13
 ref_option = "deny"                      # BASE-14
 needless_for_each = "deny"               # BASE-15
 fn_params_excessive_bools = "deny"       # BASE-16
+
+# BASE-59 of crumbkit/rust-standards: development and test builds keep line
+# tables for the workspace's own code and no debug information for
+# dependencies, which makes test builds faster and target/ smaller. A debugger
+# then shows files and lines but no local variables, and
+# `cargo build --config 'profile.dev.debug=true'` builds once with them. The
+# lane's `debug profile` step fails when either key differs here, in
+# `[profile.test]` or in a Cargo config file.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

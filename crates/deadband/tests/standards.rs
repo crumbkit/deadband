@@ -32,12 +32,14 @@ const LANE_RULES: [&str; 13] = [
     "KIT-SKILL-1",
 ];
 
-/// The rules of the Rust standards that the `lane` job's clippy and tests
-/// judge, in the order the `lane` job's `[[job]]` lists them, after
-/// [`LANE_RULES`].
+/// The rules of the Rust standards that the `lane` job's clippy, tests,
+/// `debug profile` and `rebuild` steps judge, in the order the `lane` job's
+/// `[[job]]` lists them, after [`LANE_RULES`].
 /// rust-standards.toml binds each of them, and BASE-58, whose pin trew
 /// judges.
-const RUST_LANE_RULES: [&str; 4] = ["BASE-5", "BASE-21", "BASE-50", "DUR-4"];
+const RUST_LANE_RULES: [&str; 6] = [
+    "BASE-5", "BASE-21", "BASE-50", "BASE-59", "BASE-60", "DUR-4",
+];
 
 /// The id of each rule that the `lane` job's result judges, in the order its
 /// `[[job]]` lists them.

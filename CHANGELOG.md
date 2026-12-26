@@ -15,6 +15,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unchanged.
   deadband recognises more coding agents, and asks them for `--yes` where
   it asks a person to confirm.
+- deadband's compliance report judges BASE-59 and BASE-60 of the Rust
+  standards, with the CI steps `debug profile` and `rebuild`.
 
 ## [0.6.0] - 2026-12-25
 
