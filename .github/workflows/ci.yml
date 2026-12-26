@@ -309,6 +309,18 @@ jobs:
     with:
       gate: true
 
+  # REPO-12: crumbkit/standards' file-size.yml fails a pull request that
+  # adds a source file over 400 lines, takes one past 400, or grows one
+  # already over 400. It downloads bin/file-size from the commit that
+  # standards/repo-standards.toml names, and the pin below is that same
+  # commit, so the two move together. It compares a pull request with its
+  # base, so it runs on pull requests only, and no `[[job]]` judges it.
+  file-size:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read # The reusable workflow's actions/checkout reads the repository.
+    uses: crumbkit/standards/.github/workflows/file-size.yml@b32c7266a366e3a69cf931d0f392aa4d7ee71606
+
   # trew's report of standards.toml, which compliance-site's
   # `github-artifact` source reads as the artifact `compliance`. The
   # reusable workflow runs `trew validate`, then `trew results from-jobs`
