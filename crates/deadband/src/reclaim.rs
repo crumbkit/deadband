@@ -35,7 +35,7 @@ mod worker;
 
 pub use self::lock::ReclaimLock;
 pub use self::report::{FailedItem, Failures, Kept, Report};
-pub(crate) use self::text::{ShownAge, parse_age};
+pub(crate) use self::text::ShownAge;
 pub use self::watch::{MAX_REST, Reclaiming, Watch};
 pub use self::worker::reclaim;
 

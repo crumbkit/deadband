@@ -2,14 +2,15 @@
 //! user can open, and nothing removed that is not a socket.
 
 use std::fmt;
+use std::fs::Metadata;
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crumbkit::{Code, Failure};
-use crumbkit_durable::{LockError, PathLock};
+use crumbkit_durable::{LockError, PathLock, private_dir};
 use rustix::fs::Mode;
 use rustix::process::{Resource, Rlimit, getrlimit, getuid, setrlimit, umask};
 
@@ -148,39 +149,53 @@ impl fmt::Display for DirectoryFault {
     }
 }
 
-/// The mode of the directory that deadband makes for its socket.
-const DIRECTORY_MODE: u32 = 0o700;
-
 /// Makes `directory` with mode 0700 when it does not exist, and checks that
 /// it is a directory (not a symlink) that this user owns and that no one
 /// else can enter or change. A directory that fails the check is left as
 /// it is, and the daemon does not listen in it.
+///
+/// crumbkit-durable's `private_dir` makes and checks the directory, and it
+/// checks only `directory` itself. Its parent is `XDG_RUNTIME_DIR`, which
+/// belongs to this user, or `/tmp`, whose sticky bit stops other users from
+/// moving or replacing an entry that this user owns.
 ///
 /// # Errors
 ///
 /// Returns [`Unbound::Directory`] when the directory is not safe, and
 /// [`Unbound::Socket`] when it cannot be made or read.
 pub(crate) fn private_directory(directory: &Path) -> Result<(), Unbound> {
-    private_directory_as(directory, getuid().as_raw())
+    private_dir(directory).map_err(|error| refusal_as(directory, error, getuid().as_raw()))
 }
 
-/// Checks the directory as [`private_directory`] does for the user whose
-/// uid is `uid`.
-pub(crate) fn private_directory_as(directory: &Path, uid: u32) -> Result<(), Unbound> {
-    let failed = |error| Unbound::Socket {
-        path: directory.to_owned(),
-        error,
-    };
-    match std::fs::DirBuilder::new()
-        .mode(DIRECTORY_MODE)
-        .create(directory)
-    {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(failed(error)),
+/// Returns the refusal of `directory`, for which `private_dir` gave
+/// `error`, for the user whose uid is `uid`. A refusal that names what is
+/// at the path becomes [`Unbound::Directory`] with the fault that one
+/// `lstat` shows, and any other error is [`Unbound::Socket`].
+pub(crate) fn refusal_as(directory: &Path, error: io::Error, uid: u32) -> Unbound {
+    let named = matches!(
+        error.kind(),
+        io::ErrorKind::NotADirectory | io::ErrorKind::PermissionDenied
+    );
+    let fault = named
+        .then(|| std::fs::symlink_metadata(directory).ok())
+        .flatten()
+        .and_then(|metadata| fault_of(&metadata, uid));
+    match fault {
+        Some(fault) => Unbound::Directory {
+            path: directory.to_owned(),
+            fault,
+        },
+        None => Unbound::Socket {
+            path: directory.to_owned(),
+            error,
+        },
     }
-    let metadata = std::fs::symlink_metadata(directory).map_err(failed)?;
-    let fault = if !metadata.is_dir() {
+}
+
+/// Returns what is wrong with the directory whose `lstat` gave `metadata`
+/// for the user whose uid is `uid`, or `None` when nothing is.
+fn fault_of(metadata: &Metadata, uid: u32) -> Option<DirectoryFault> {
+    if !metadata.is_dir() {
         Some(DirectoryFault::NotDirectory)
     } else if metadata.uid() != uid {
         Some(DirectoryFault::Owner {
@@ -192,13 +207,7 @@ pub(crate) fn private_directory_as(directory: &Path, uid: u32) -> Result<(), Unb
         })
     } else {
         None
-    };
-    fault.map_or(Ok(()), |fault| {
-        Err(Unbound::Directory {
-            path: directory.to_owned(),
-            fault,
-        })
-    })
+    }
 }
 
 /// A listening socket and the lock that keeps a second daemon off it. The

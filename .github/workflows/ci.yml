@@ -217,7 +217,7 @@ jobs:
       # The installed cargo-crumbkit is the crumbkit release that
       # crumbkit-standards.toml adopts, and moves with it.
       - name: install cargo-crumbkit
-        run: cargo install cargo-crumbkit --version 0.9.1 --locked
+        run: cargo install cargo-crumbkit --version 0.9.2 --locked
       - name: skill check
         run: cargo crumbkit tool-skill check --bin deadband
       - name: skill draft

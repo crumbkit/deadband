@@ -46,7 +46,7 @@ mod timeline;
 mod watch;
 
 #[cfg(test)]
-pub(crate) use self::bind::private_directory_as;
+pub(crate) use self::bind::refusal_as;
 pub use self::bind::{
     Bound, DAEMON_RUNNING, DirectoryFault, SOCKET_DIRECTORY, SOCKET_UNUSABLE, Unbound, bind,
     lock_path, raise_descriptor_limit,
