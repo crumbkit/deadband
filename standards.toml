@@ -57,7 +57,8 @@ cases = ["lane", "macos"]
 # KIT-6, KIT-7, KIT-8, KIT-9, KIT-USE-1, KIT-USE-2, KIT-DUR-1, KIT-DUR-2,
 # KIT-PROC-1 and KIT-SKILL-1. The same job's clippy and tests judge the
 # Rust standards' BASE-5, BASE-21, BASE-50 and DUR-4, which
-# rust-standards.toml binds to them.
+# rust-standards.toml binds to them, and its `debug profile` and `rebuild`
+# steps judge BASE-59 and BASE-60.
 [[job]]
 name = "lane"
 judges = [
@@ -77,6 +78,8 @@ judges = [
   "rust-standards/BASE-5",
   "rust-standards/BASE-21",
   "rust-standards/BASE-50",
+  "rust-standards/BASE-59",
+  "rust-standards/BASE-60",
   "rust-standards/DUR-4",
   "gates/lane",
 ]
