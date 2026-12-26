@@ -164,12 +164,13 @@ dependencies = [
 
 [[package]]
 name = "crumbkit"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0d0c019a294bb6b88125579ced8a45bb758798fa123b7c182dfa99988c4db52"
+checksum = "456f1e332e93794ec4e0b0736c1d60995d1c6318dca15a68bfe2a3a915a3318a"
 dependencies = [
  "clap",
  "clap_complete",
+ "crumbkit-codes",
  "crumbkit-derive",
  "crumbkit-durable",
  "is-ai-agent",
@@ -181,10 +182,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "crumbkit-derive"
-version = "0.8.1"
+name = "crumbkit-codes"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "849da666f7f4076dc9ebe66c0de9694b4ed275e99e401305e290cf979d23a379"
+checksum = "14a06bb7063386563fd51af507f246f73bdf16a808c8c1f62176c7820f407d68"
+dependencies = [
+ "crumbkit-derive",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "crumbkit-derive"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36c1d37c2334a24472c18f704c36d5cf71ee746b080a54e14e48ab94afa2647a"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -193,18 +206,18 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-durable"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b5e21e8630914dd801d5b30767c55f904ea13432cf3fbb690eccd63a1249000"
+checksum = "7f7b5a5ef4b68a51671363f73285ebb79db16d586e9d0ae363a9ef1f8d2c245b"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "crumbkit-markdown"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92212f70ce69df7b37b375504351041e0b3604af7ed7cfaa04ed9995c62ec742"
+checksum = "1337870948949d46595242f734b25b1b08a8cd571c529893a6b1617f8e6b6824"
 dependencies = [
  "crumbkit",
  "serde",
@@ -213,9 +226,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-process"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db5987901e7f78350484c7f49f65bec236075bada0f304d32b37ec2698f3d5fa"
+checksum = "4ac4b4c3c1750c78b46e680c60f5015fefa3309728fa23f82d47563eba96c229"
 dependencies = [
  "process-wrap",
  "rustix",
@@ -224,18 +237,18 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-signal"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06cce4d5b7a998d510abfed3d28b27787d8fdbfc66bf0a0083857eabcf3e4b54"
+checksum = "56738ca354edd7a81b18e2ae7ad29e575dfa7d526e82916dcf91eaa3c6ccc87b"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "crumbkit-skills"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9141efb30e21864fdd2e3902e77e64b9fbcd70218af837105d695d1e59c9a2ed"
+checksum = "96b2e53e8167dcd7bc6c32fbc3fba38953d6e857881974e045484e79e0593fd3"
 dependencies = [
  "clap",
  "crumbkit",
@@ -246,9 +259,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-test"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddd58f3001c43240a2cca469a52d1bf60be6fcc7c643d09202534643a2278ff8"
+checksum = "9a4a65da638b047b8c7cc97428c5afe65099569d004b55533354f82fdf7652cf"
 dependencies = [
  "clap",
  "crumbkit",
@@ -263,9 +276,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-usage"
-version = "0.8.1"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7554e7e1cce4acff56565b1a116761313412bd028667a2673bf83d068b5ebb4"
+checksum = "4dcbfda4b8f72f7bf385744c5279f22dec705d79f5c94d22d851aabec26fa89b"
 dependencies = [
  "clap",
  "crumbkit",
@@ -488,9 +501,9 @@ dependencies = [
 
 [[package]]
 name = "is-ai-agent"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95539330b22b38996738a34ae4a7b2efd9324c058326c3bbb7607fde46f94cb4"
+checksum = "35de3f372699a96c3c8c8f482b1cd6a2a830bb37b151a60ec930f097b031dcc0"
 
 [[package]]
 name = "is_executable"
