@@ -19,7 +19,6 @@ use regex_lite::Regex;
 use crate::job::CommandLine;
 use crate::probe::ProcessUse;
 use crate::protocol::OutsideJobs;
-use crate::reclaim::parse_age;
 
 #[cfg(test)]
 mod tests;
@@ -291,7 +290,7 @@ impl Config {
             None => Some(DEFAULT_AFTER),
             Some("off") => None,
             Some(text) => {
-                let age = parse_age(text).map_err(|error| {
+                let age = crumbkit::parse_duration(text).map_err(|error| {
                     format!("stuck_after {text:?} is not an age such as \"5m\": {error}")
                 })?;
                 if age < MIN_AFTER {

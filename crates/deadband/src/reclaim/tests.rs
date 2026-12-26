@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crumbkit::parse_duration;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 
 use super::{
-    Config, Failures, Kept, Reclaimed, Reclaimer, Report, Resource, ShownAge, Watch, parse_age,
-    reclaim, size_bytes,
+    Config, Failures, Kept, Reclaimed, Reclaimer, Report, Resource, ShownAge, Watch, reclaim,
+    size_bytes,
 };
 use crate::admit::GIB;
 use crate::daemon::Log;
@@ -1116,22 +1117,22 @@ fn every_age_the_docs_and_configs_use_reads_as_the_same_duration() {
     ];
     for (text, seconds) in ages {
         assert_eq!(
-            parse_age(text),
+            parse_duration(text),
             Ok(Duration::from_secs(seconds)),
             "{text:?} reads as {seconds}s"
         );
     }
-    assert_eq!(parse_age("100ms"), Ok(Duration::from_millis(100)));
+    assert_eq!(parse_duration("100ms"), Ok(Duration::from_millis(100)));
 }
 
 #[test]
 fn a_word_that_is_not_an_age_is_refused_naming_the_value() {
     for text in ["soon", "5", "-5m", "5m ago", ""] {
-        assert!(parse_age(text).is_err(), "{text:?} is refused");
+        assert!(parse_duration(text).is_err(), "{text:?} is refused");
     }
     let error = Config::parse("reclaim_timeout = \"soon\"\n").expect_err("soon is refused");
     assert!(
-        error.starts_with("\"soon\" is not an age such as \"60s\": "),
+        error.starts_with("\"soon\" is not an age such as \"60s\": must be a length of time"),
         "{error}"
     );
     assert!(!error.contains('\n'), "{error}");

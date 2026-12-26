@@ -27,23 +27,26 @@ clap = { version = "4.6.7", default-features = false, features = ["std", "derive
 # crumbkit holds the command-line conventions: parsing, `--json` documents
 # and failures with stable codes (the cli profile of the Rust standards). The
 # derive feature writes each failure type's `Failure` impl from attributes,
-# and the complete feature answers a shell's completion request and gives
-# `deadband completion install`, `check` and `print`.
-crumbkit = { version = "0.9.1", features = ["derive", "complete"] }
+# the complete feature answers a shell's completion request and gives
+# `deadband completion install`, `check` and `print`, and the toml feature
+# writes a config file's TOML error in one line with its line and column.
+crumbkit = { version = "0.9.2", features = ["derive", "complete", "toml"] }
 # crumbkit-skills gives the `deadband` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that deadband embeds into
 # the agent skills directories and check the installed copies.
-crumbkit-skills = "0.9.1"
+crumbkit-skills = "0.9.2"
 # crumbkit-usage keeps deadband's usage log, one line per run that records
 # the run's shape and never a value the caller typed, and gives the `self`
 # commands that read it back (crumbkit's KIT-8, KIT-USE-1 and KIT-USE-2).
 # 0.6.16 is the first release whose log `DEADBAND_USAGE_LOG=off` turns off.
-crumbkit-usage = "0.9.1"
+crumbkit-usage = "0.9.2"
 # crumbkit-durable writes the launchd plist through a new temporary file and
 # a rename, so launchd reads the old plist or the new one and never part of
 # either. Its PathLock takes the daemon's socket lock, the service lock, the
-# reclaim lock and the job history's lock. crumbkit already depends on it.
-crumbkit-durable = "0.9.1"
+# reclaim lock and the job history's lock, and its private_dir makes and
+# checks the daemon's fallback socket directory. crumbkit already depends on
+# it.
+crumbkit-durable = "0.9.2"
 # crumbkit-process runs the `on_stuck` command and `/bin/launchctl`. It
 # starts the `on_stuck` command in a process group of its own and kills what
 # the command leaves running in that group when it exits, and it keeps only
@@ -51,7 +54,7 @@ crumbkit-durable = "0.9.1"
 # 0.6.10 found that both runs fit its API. On macOS and Linux it adds itself
 # and zeroize to the build; crumbkit already depends on rustix. Its
 # Windows-only process-wrap is in Cargo.lock and is never built here.
-crumbkit-process = "0.9.1"
+crumbkit-process = "0.9.2"
 # serde and schemars derive the JSON form and the JSON Schema of the sample
 # that `deadband status --json` prints. crumbkit already depends on both.
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
@@ -82,12 +85,13 @@ signal-hook = { version = "0.3.18", default-features = false, features = ["itera
 # into serde types needs. The eval /evals/deadband-config-toml measured it
 # against basic-toml, which deadband used until RUSTSEC-2026-0374 marked
 # basic-toml unmaintained. toml adds five crates and refuses in several
-# lines, so reclaim/text.rs joins its message and location into one line.
+# lines, so crumbkit's `toml_problem` joins its message and location into
+# one line.
 toml = { version = "1.2.1", default-features = false, features = ["std", "parse", "serde"] }
-# jiff reads the ages in the config file, such as "60s", writes them in the
-# daemon's log, and reads the time of the last reclaim. crumbkit already
-# depends on it with these features; it replaced humantime, which
-# RUSTSEC-2026-0542 marks unmaintained.
+# jiff writes ages, such as "60s", in the daemon's log and reads the time of
+# the last reclaim; crumbkit's `parse_duration` reads the ages in the config
+# file with it. crumbkit already depends on it with these features; it
+# replaced humantime, which RUSTSEC-2026-0542 marks unmaintained.
 jiff = { version = "1.0.0", default-features = false, features = ["std"] }
 
 # regex-lite matches a job's command line against the `stuck_ignore` list of
@@ -114,7 +118,7 @@ libc = "0.2.191"
 # crumbkit-test checks the command's tool record, effects, documents,
 # schemas, exit codes, failure codes and recoveries against crumbkit's
 # conventions.
-crumbkit-test = "0.9.1"
+crumbkit-test = "0.9.2"
 
 [lints]
 workspace = true

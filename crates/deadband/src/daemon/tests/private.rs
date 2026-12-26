@@ -2,13 +2,14 @@
 //! the lock file that a daemon, the history writer and the services open.
 
 use std::fs::{self, DirBuilder, Permissions};
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
 use crumbkit_durable::PathLock;
 use rustix::process::getuid;
 
-use crate::daemon::{DirectoryFault, Unbound, private_directory, private_directory_as};
+use crate::daemon::{DirectoryFault, Unbound, private_directory, refusal_as};
 use crate::history::tests::{Scratch, write_file};
 
 /// Returns the uid of the user who runs the tests.
@@ -89,7 +90,8 @@ fn an_existing_directory_of_another_user_is_refused() {
     let scratch = Scratch::new();
     let directory = scratch.path().join("deadband");
     directory_with(&directory, 0o700);
-    let refused = private_directory_as(&directory, own() + 1).expect_err("another owner");
+    let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let refused = refusal_as(&directory, denied(), own() + 1);
     assert!(
         matches!(
             refused,
@@ -97,7 +99,43 @@ fn an_existing_directory_of_another_user_is_refused() {
         ),
         "{refused:?}"
     );
-    private_directory_as(&directory, own()).expect("the twin: the owner is admitted");
+    assert!(
+        matches!(
+            refusal_as(&directory, denied(), own()),
+            Unbound::Socket { .. }
+        ),
+        "the twin: the owner's own directory is no directory fault"
+    );
+}
+
+#[test]
+fn a_directory_that_cannot_be_made_is_a_socket_error() {
+    let scratch = Scratch::new();
+    let missing = scratch.path().join("missing").join("deadband");
+    assert!(matches!(
+        private_directory(&missing),
+        Err(Unbound::Socket { .. })
+    ));
+    let file = scratch.path().join("file");
+    write_file(&file, "x").expect("the file writes");
+    assert!(matches!(
+        private_directory(&file.join("deadband")),
+        Err(Unbound::Socket { .. })
+    ));
+}
+
+#[test]
+fn a_file_in_place_of_the_directory_is_refused() {
+    let scratch = Scratch::new();
+    let file = scratch.path().join("deadband");
+    write_file(&file, "x").expect("the file writes");
+    assert!(matches!(
+        private_directory(&file),
+        Err(Unbound::Directory {
+            fault: DirectoryFault::NotDirectory,
+            ..
+        })
+    ));
 }
 
 #[test]
