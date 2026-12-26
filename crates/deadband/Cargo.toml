@@ -43,7 +43,9 @@ crumbkit-usage = "0.9.2"
 # crumbkit-durable writes the launchd plist through a new temporary file and
 # a rename, so launchd reads the old plist or the new one and never part of
 # either. Its PathLock takes the daemon's socket lock, the service lock, the
-# reclaim lock and the job history's lock. crumbkit already depends on it.
+# reclaim lock and the job history's lock, and its private_dir makes and
+# checks the daemon's fallback socket directory. crumbkit already depends on
+# it.
 crumbkit-durable = "0.9.2"
 # crumbkit-process runs the `on_stuck` command and `/bin/launchctl`. It
 # starts the `on_stuck` command in a process group of its own and kills what

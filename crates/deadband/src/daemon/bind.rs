@@ -156,8 +156,11 @@ impl fmt::Display for DirectoryFault {
 ///
 /// crumbkit-durable's `private_dir` makes and checks the directory, and it
 /// checks only `directory` itself. Its parent is `XDG_RUNTIME_DIR`, which
-/// belongs to this user, or `/tmp`, whose sticky bit stops other users from
-/// moving or replacing an entry that this user owns.
+/// the XDG specification says this user owns with mode 0700 and which
+/// deadband does not check, or `/tmp`, whose sticky bit stops other users
+/// from moving or replacing an entry that this user owns. `private_dir`
+/// compares the owner with the effective uid and `refusal_as` gets the
+/// real uid; deadband never runs setuid, so the two are the same.
 ///
 /// # Errors
 ///
