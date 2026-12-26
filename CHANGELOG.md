@@ -17,6 +17,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it asks a person to confirm.
 - deadband's compliance report judges BASE-59 and BASE-60 of the Rust
   standards, with the CI steps `debug profile` and `rebuild`.
+- A pull request to deadband fails when it adds a source file over 400
+  lines, takes one past 400, or grows one already over 400 (REPO-12).
 
 ## [0.6.0] - 2026-12-25
 

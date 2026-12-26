@@ -538,21 +538,58 @@ fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_
 }
 
 #[test]
-fn repo_standards_toml_binds_repo_1_to_agents_md_with_no_exception() {
+fn repo_standards_toml_binds_repo_1_to_agents_md_and_repo_12_to_the_file_size_job_with_no_exception()
+ {
     let map = table("repo-standards.toml");
     assert_eq!(string(&map, "schema"), "repo-standards/adoption/v1");
     let bindings = tables(&map, "binding");
-    let [binding] = bindings.as_slice() else {
-        panic!("repo-standards.toml binds one rule: {bindings:?}");
+    let [repo_1, repo_12] = bindings.as_slice() else {
+        panic!("repo-standards.toml binds two rules: {bindings:?}");
     };
-    assert_eq!(string(binding, "rule"), "REPO-1");
+    assert_eq!(string(repo_1, "rule"), "REPO-1");
     assert_eq!(
-        strings(binding, "owners"),
+        strings(repo_1, "owners"),
         BTreeSet::from(["AGENTS.md".to_owned()])
+    );
+    assert_eq!(string(repo_12, "rule"), "REPO-12");
+    assert_eq!(
+        strings(repo_12, "owners"),
+        BTreeSet::from([
+            ".github/workflows/ci.yml".to_owned(),
+            "every source file".to_owned(),
+        ])
     );
     assert!(
         tables(&map, "exception").is_empty(),
-        "REPO-1 holds every AGENTS.md to its limit"
+        "REPO-1 and REPO-12 hold every file to their limits"
+    );
+}
+
+/// REPO-12: the `file-size` job runs crumbkit/standards' file-size.yml on
+/// each pull request. That workflow downloads bin/file-size from the commit
+/// that standards/repo-standards.toml names, so the job pins file-size.yml
+/// at the same commit, and the index lists REPO-12.
+#[test]
+fn the_file_size_job_runs_on_each_pull_request_at_the_index_commit() {
+    let index = table("standards/repo-standards.toml");
+    let commit = string(&index, "commit");
+    assert!(
+        index
+            .get("rules")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|rules| rules.contains_key("REPO-12")),
+        "the index lists REPO-12"
+    );
+    let file_size = ci_job("file-size");
+    assert!(
+        file_size.contains("    if: github.event_name == 'pull_request'\n"),
+        "the `file-size` job runs on pull requests: {file_size}"
+    );
+    assert!(
+        file_size.contains(&format!(
+            "    uses: crumbkit/standards/.github/workflows/file-size.yml@{commit}"
+        )),
+        "the `file-size` job calls file-size.yml at the index's commit {commit}: {file_size}"
     );
 }
 

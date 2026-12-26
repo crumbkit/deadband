@@ -7,3 +7,8 @@ schema = "repo-standards/adoption/v1"
 rule = "REPO-1"
 owners = ["AGENTS.md"]
 checks = ["`trew report --gate` in the `standards` job of .github/workflows/ci.yml, on every pull request"]
+
+[[binding]]
+rule = "REPO-12"
+owners = [".github/workflows/ci.yml", "every source file"]
+checks = ["crumbkit/standards' file-size.yml in the `file-size` job of .github/workflows/ci.yml, on every pull request"]
