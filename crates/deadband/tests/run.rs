@@ -150,8 +150,7 @@ mod support {
 
     /// Runs `command` and returns its output.
     pub(crate) fn output(mut command: Command) -> Output {
-        let output = command.output().expect("deadband runs");
-        output
+        command.output().expect("deadband runs")
     }
 
     /// Returns the nice value of the process `pid`, as `ps` prints it.

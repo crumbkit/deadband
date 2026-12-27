@@ -569,13 +569,12 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
 /// Opens the log file at `path`, for appending when `append` and for
 /// writing in place otherwise.
 fn open_log(path: &Path, append: bool) -> File {
-    let file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .write(!append)
         .append(append)
         .open(path)
-        .expect("the log file opens");
-    file
+        .expect("the log file opens")
 }
 
 /// Returns a file in `scratch` opened for appending, as launchd opens the
