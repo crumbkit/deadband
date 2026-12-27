@@ -43,10 +43,6 @@ const CALLER_VARIABLES: [&str; 7] = [
 /// the variables of [`CALLER_VARIABLES`] and with its usage log off, so the
 /// tests add no line to the usage log of the person who runs them.
 fn deadband(socket: &Path, args: &[&str]) -> Command {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
@@ -98,10 +94,6 @@ mod support {
 
         /// Starts the daemon that `command` runs, and waits until it listens.
         pub(crate) fn started(mut command: Command) -> Self {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the test runs the built binary as a person would"
-            )]
             let mut daemon = command
                 .stderr(Stdio::piped())
                 .spawn()
@@ -157,20 +149,12 @@ mod support {
 
     /// Runs `command` and returns its output.
     pub(crate) fn output(mut command: Command) -> Output {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test runs the built binary, as a person would"
-        )]
         let output = command.output().expect("deadband runs");
         output
     }
 
     /// Returns the nice value of the process `pid`, as `ps` prints it.
     pub(crate) fn nice_of(pid: &str) -> i32 {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test reads a nice value with ps"
-        )]
         let ps = Command::new("ps")
             .args(["-o", "nice=", "-p", pid])
             .output()
@@ -206,10 +190,6 @@ fn a_granted_job_on_a_daemon_of_two_jobs_gets_half_the_cores_as_its_build_jobs()
 fn a_normal_job_keeps_a_nice_value_above_5_that_its_caller_set() {
     let socket = socket("nicer");
     let caller = nice_of(&std::process::id().to_string());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary under nice, as a person would"
-    )]
     let mut command = Command::new("nice");
     // The increment puts the job's caller at nice 6 or above, whatever the
     // test runner's own nice value is.
@@ -249,10 +229,6 @@ fn run_without_a_daemon_exits_with_the_command_and_says_in_one_line_that_the_dae
 {
     let socket = socket("none");
     let mut run = deadband(&socket.0, &["run", "--", "true"]);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let output = run.output().expect("deadband runs");
     assert!(output.status.success(), "{output:?}");
     let err = String::from_utf8(output.stderr).expect("UTF-8");
@@ -264,10 +240,6 @@ fn run_without_a_daemon_exits_with_the_command_and_says_in_one_line_that_the_dae
 /// runs without a daemon, so the job starts at once, and plays the caller
 /// that sends the signal to `deadband run` alone.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test runs the built binary as a person would, and plays its caller, which sends the signal"
-)]
 mod forwarding {
     use std::process::{Command, ExitStatus, Stdio};
 
@@ -411,10 +383,6 @@ mod forwarding {
 /// never asks `status`, and a daemon holds a job on the job count on every
 /// system.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test runs the built binary as a person would"
-)]
 mod restart {
     use std::time::Duration;
 
@@ -450,10 +418,6 @@ mod restart {
 /// count.
 #[cfg(test)]
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the test runs the built binary as a person would, and stops the daemon it started"
-)]
 mod macos {
     use std::path::Path;
     use std::process::Stdio;
@@ -563,10 +527,6 @@ mod macos {
         let root = std::env::temp_dir().join(format!("db-it-{}-ws", std::process::id()));
         let checkout = root.join("triage").join("api");
         std::fs::create_dir_all(checkout.join(".git")).expect("the checkout is made");
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the marker that a workspace tool writes"
-        )]
         std::fs::write(root.join("triage").join(".deadband-workspace"), "")
             .expect("the marker writes");
         let _daemon = Daemon::start(socket, "1");
@@ -665,10 +625,6 @@ mod macos {
 /// they run on macOS only.
 #[cfg(test)]
 #[cfg(target_os = "macos")]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test writes a config file, and a partial fixture only fails that test"
-)]
 mod reclaim_config {
     use std::path::PathBuf;
 
@@ -767,10 +723,6 @@ fn the_socket_helper_removes_the_socket_and_its_lock_file_when_it_ends() {
 #[test]
 fn top_refuses_a_pipe_and_names_status() {
     let socket = socket("top-pipe");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary with its output piped, as a pipeline would"
-    )]
     let output = deadband(&socket.0, &["top"])
         .output()
         .expect("the binary runs");
@@ -782,10 +734,6 @@ fn top_refuses_a_pipe_and_names_status() {
 
 /// The tests of the history file through the built binary.
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "a test writes the file that blocks the state directory, and a partial fixture only fails that test"
-)]
 mod history {
     use std::path::{Path, PathBuf};
     use std::process::Command;

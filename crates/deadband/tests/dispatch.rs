@@ -19,20 +19,12 @@ use deadband::probe::System;
 fn schemas_list_prints_the_same_document_through_run_and_run_to() {
     let args = ["schemas", "list", "--json"];
     let directory = std::env::temp_dir().join(format!("db-dispatch-{}", std::process::id()));
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
         .env_clear()
         .env("HOME", &directory)
         .env("DEADBAND_SOCKET", directory.join("db.sock"));
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let binary = command.output().expect("the binary starts");
 
     let machine = Machine {

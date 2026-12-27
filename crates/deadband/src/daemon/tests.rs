@@ -507,10 +507,6 @@ fn a_fast_job_gets_one_more_thread_than_a_normal_job() {
 #[test]
 fn with_an_active_priority_file_a_fast_job_takes_the_place_that_normal_jobs_leave_open() {
     let file = std::env::temp_dir().join(format!("db-priority-{}", std::process::id()));
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test writes the priority file a person would write"
-    )]
     std::fs::write(&file, "urgent\n").expect("the file writes");
     let path = socket_path();
     let bound = bind(&path).expect("the test socket binds");

@@ -94,10 +94,6 @@ pub(crate) fn wait_timeout_while<'a, T>(
 /// the tests wait without a timeout.
 #[cfg(test)]
 pub(crate) fn wait<'a, T>(changed: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "BASE-50: crates/deadband/src/lock.rs waits on every std::sync lock and recovers a poisoned one"
-    )]
     changed.wait(guard).unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -105,12 +101,7 @@ pub(crate) fn wait<'a, T>(changed: &Condvar, guard: MutexGuard<'a, T>) -> MutexG
 /// another thread holds it or it is poisoned. Only the tests ask.
 #[cfg(test)]
 pub(crate) fn is_held<T: ?Sized>(mutex: &Mutex<T>) -> bool {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "BASE-50: crates/deadband/src/lock.rs takes every std::sync lock"
-    )]
-    let tried = mutex.try_lock();
-    tried.is_err()
+    mutex.try_lock().is_err()
 }
 
 #[cfg(test)]

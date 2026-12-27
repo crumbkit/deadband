@@ -37,10 +37,6 @@ impl Drop for Home {
 /// Runs the built `deadband` binary with `args`, a cleared environment and
 /// `HOME` set to `home`, and returns its output.
 fn deadband(home: &Home, args: &[&str]) -> Output {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
@@ -50,10 +46,6 @@ fn deadband(home: &Home, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", home.path().join("state"))
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("DEADBAND_SOCKET", home.path().join("db.sock"));
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let output = command.output();
     output.expect("the binary starts")
 }
@@ -63,10 +55,6 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn skills_install_writes_the_skill_with_metadata_naming_deadband() {
     let home = Home::new("install");
 

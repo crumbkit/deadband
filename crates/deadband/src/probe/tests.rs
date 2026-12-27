@@ -138,10 +138,6 @@ mod tree {
 
     #[test]
     fn the_tree_of_a_process_holds_it_and_its_child() {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "this test needs a real process tree"
-        )]
         let mut child = std::process::Command::new("/bin/sh")
             .args(["-c", "sleep 2 & wait"])
             .spawn()

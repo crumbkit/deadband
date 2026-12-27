@@ -531,10 +531,6 @@ impl Scripts {
     /// Returns a reclaimer named `name` that runs `body` as a shell script.
     fn script(&self, name: &str, body: &str) -> Reclaimer {
         let script = self.0.join(format!("{name}.sh"));
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the script a person would configure"
-        )]
         std::fs::write(&script, body).expect("the script writes");
         Reclaimer {
             name: name.to_owned(),
@@ -623,10 +619,6 @@ impl Drop for Left {
     fn drop(&mut self) {
         for place in 0..self.0.len() {
             if let Some(pid) = self.pid(place) {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "the test ends the reclaimer that deadband left running"
-                )]
                 let _ = kill_process(pid, Signal::KILL);
             }
         }

@@ -1,11 +1,6 @@
 //! Starts the daemon that the benchmark measures, on its own socket with
 //! its own configuration and state directories, and stops it.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "BASE-50: the benchmark keeps the daemon's log behind a lock, which crates/deadband/src/lock.rs cannot lend to a test crate"
-)]
-
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 #[expect(
@@ -65,10 +60,6 @@ impl Scratch {
     /// daemon of this directory, without the variables of
     /// [`CALLER_VARIABLES`], with its standard streams closed.
     pub(crate) fn command(&self, program: &Path, args: &[&str]) -> Command {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the benchmark runs the built binary, as a person would"
-        )]
         let mut command = Command::new(program);
         command
             .args(args)
@@ -118,10 +109,6 @@ impl Daemon {
             Path::new(env!("CARGO_BIN_EXE_deadband")),
             &["daemon", "--max-jobs", "64"],
         );
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the benchmark runs the built binary, as a person would"
-        )]
         let mut child = command
             .stderr(Stdio::piped())
             .spawn()

@@ -61,18 +61,12 @@ impl Reclaimer {
              [[reclaim]]\nname = \"workspaces\"\ncommand = [\"/bin/sh\", \"{}\"]\n",
             script.display()
         );
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the config file and the script a person would write"
-        )]
-        {
-            std::fs::write(
-                &script,
-                format!("echo \"$*\" >> '{}'\n{body}\n", calls.display()),
-            )
-            .expect("the script writes");
-            std::fs::write(directory.join("config.toml"), config).expect("the config writes");
-        }
+        std::fs::write(
+            &script,
+            format!("echo \"$*\" >> '{}'\n{body}\n", calls.display()),
+        )
+        .expect("the script writes");
+        std::fs::write(directory.join("config.toml"), config).expect("the config writes");
         Self(directory)
     }
 
@@ -90,10 +84,6 @@ impl Reclaimer {
             "reclaim_after = \"10s\"\n{keys}\n[[reclaim]]\nname = \"workspaces\"\ncommand = [\"{}\"]\n",
             program.display()
         );
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the config file a person would write"
-        )]
         std::fs::write(directory.join("config.toml"), config).expect("the config writes");
         Self(directory)
     }

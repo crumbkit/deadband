@@ -38,10 +38,6 @@ impl Drop for Home {
 /// `HOME` set to `home` and the XDG directories under it. `extra` adds
 /// environment variables to the run.
 fn deadband(home: &Home, args: &[&str], extra: &[(&str, &str)]) -> Output {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
@@ -54,10 +50,6 @@ fn deadband(home: &Home, args: &[&str], extra: &[(&str, &str)]) -> Output {
     for (name, value) in extra {
         command.env(name, value);
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as a person would"
-    )]
     let output = command.output();
     output.expect("the binary starts")
 }
@@ -67,10 +59,6 @@ fn stdout(output: &Output) -> String {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn completion_install_writes_fish_completion_naming_deadband_under_the_config_directory() {
     let home = Home::new("install");
 

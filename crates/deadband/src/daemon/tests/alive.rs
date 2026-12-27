@@ -569,10 +569,6 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
 /// Opens the log file at `path`, for appending when `append` and for
 /// writing in place otherwise.
 fn open_log(path: &Path, append: bool) -> File {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test makes the log file that launchd would open for appending"
-    )]
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(!append)

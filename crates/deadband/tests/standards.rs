@@ -72,10 +72,6 @@ fn root() -> PathBuf {
 }
 
 /// Returns the table that the file `name` at the repository root holds.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn table(name: &str) -> toml::Table {
     let text = std::fs::read_to_string(root().join(name))
         .unwrap_or_else(|error| panic!("{name} is at the repository root: {error}"));
@@ -198,16 +194,8 @@ fn crumbkit_standards_toml_binds_each_rule_of_each_adopted_profile_once() {
 
 /// Returns the target triple of the host, as `cargo -vV` names it.
 fn host() -> String {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test asks cargo for the host's target triple"
-    )]
     let mut command = Command::new(env!("CARGO"));
     command.arg("-vV");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test asks cargo for the host's target triple"
-    )]
     let output = command.output().expect("cargo starts");
     assert!(output.status.success(), "`cargo -vV` fails: {output:?}");
     String::from_utf8_lossy(&output.stdout)
@@ -219,19 +207,11 @@ fn host() -> String {
 
 /// Returns the packages that `cargo metadata --offline` with `args` lists.
 fn packages(args: &[&str]) -> Vec<serde_json::Value> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test asks cargo for the workspace's packages and their dependencies"
-    )]
     let mut command = Command::new(env!("CARGO"));
     command
         .args(["metadata", "--format-version", "1", "--offline"])
         .args(args)
         .current_dir(root());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test asks cargo for the workspace's packages and their dependencies"
-    )]
     let output = command.output().expect("cargo starts");
     assert!(
         output.status.success(),
@@ -353,10 +333,6 @@ fn locked_crumbkit_vcs_info(version: &str) -> PathBuf {
 }
 
 #[test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn crumbkit_standards_toml_names_the_commit_that_the_locked_crumbkit_was_packaged_from() {
     let map = table("crumbkit-standards.toml");
     let standards = map
@@ -496,10 +472,6 @@ fn each_crumbkit_rule_takes_the_lane_jobs_result_or_a_review_and_never_both() {
 
 /// Returns the lines of the job `name` in .github/workflows/ci.yml, from its
 /// key to the next line that is indented as little as the key.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn ci_job(name: &str) -> String {
     let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml"))
         .expect("ci.yml is in the repository");
@@ -627,10 +599,6 @@ fn job_lines<'a>(text: &'a str, job: &str) -> Vec<&'a str> {
 }
 
 /// Returns the text of .github/workflows/ci.yml.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn ci() -> String {
     std::fs::read_to_string(root().join(".github/workflows/ci.yml")).expect("ci.yml is readable")
 }
@@ -781,16 +749,8 @@ fn every_index_names_the_same_commit_of_crumbkit_standards() {
 
 /// Runs the built `deadband` binary with `args` and a cleared environment.
 fn deadband(args: &[&str]) -> Output {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as flightdeck does"
-    )]
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command.args(args).env_clear();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test runs the built binary, as flightdeck does"
-    )]
     let output = command.output();
     output.expect("the binary starts")
 }
@@ -833,10 +793,6 @@ const MAX_LINES: usize = 1_000;
 /// Appends to `found` each production `.rs` file under `directory` with its
 /// count of lines. A file named `tests.rs` and the directories `tests`,
 /// `benches` and `target` hold no production code, so they are skipped.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads the repository's source files"
-)]
 fn production_files(directory: &Path, found: &mut Vec<(PathBuf, usize)>) {
     let entries = std::fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("{} lists: {error}", directory.display()));

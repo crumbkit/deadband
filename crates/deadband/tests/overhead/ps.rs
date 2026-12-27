@@ -34,10 +34,6 @@ pub(crate) fn resident(pid: u32) -> u64 {
 
 /// Runs `ps -o <field> -p <pid>` and returns what it printed.
 fn ps(field: &str, pid: u32) -> String {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the benchmark reads the daemon with ps, as a person would"
-    )]
     let output = Command::new("ps")
         .args(["-o", field, "-p", &pid.to_string()])
         .output()

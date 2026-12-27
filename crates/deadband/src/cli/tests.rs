@@ -458,10 +458,6 @@ impl Config {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let directory = std::env::temp_dir().join(format!("db-config-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("the directory is made");
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the priority file a person would write"
-        )]
         std::fs::write(directory.join("priority"), words).expect("the file writes");
         Self(directory)
     }
@@ -643,7 +639,6 @@ fn daemon_exits_0_with_daemon_running_while_another_daemon_answers_on_its_socket
 #[test]
 fn daemon_exits_4_with_socket_unusable_when_a_file_that_is_not_a_socket_holds_its_path() {
     let test = Test::new(Fixed);
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(&test.machine.socket, "").expect("writable");
     let (code, out, err) = test.run(&["daemon"]);
     assert_eq!(code, EXIT_DAEMON, "{err}");

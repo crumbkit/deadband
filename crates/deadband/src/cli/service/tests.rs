@@ -65,7 +65,6 @@ fn rendered(home: &Path) -> String {
 
 fn write_plist(home: &Path, text: &str) {
     std::fs::create_dir_all(home.join("Library/LaunchAgents")).expect("writable");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(plist_path(home), text).expect("writable");
 }
 
@@ -132,7 +131,6 @@ fn render_names_a_symlinked_binary_by_its_link_and_puts_the_links_directory_firs
 fn binary_path_keeps_a_symbolic_link_as_invoked() {
     let home = TestHome::new();
     let target = home.join("deadband-0.2.1");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(&target, "").expect("writable");
     let link = home.join("deadband");
     std::os::unix::fs::symlink(&target, &link).expect("a link");
@@ -339,10 +337,8 @@ fn uninstall_lists_the_files_it_leaves_and_skips_those_that_do_not_exist() {
     let home = TestHome::new();
     write_plist(&home, &rendered(&home));
     std::fs::create_dir_all(home.join("Library/Logs")).expect("writable");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(home.join("Library/Logs/deadband.log"), "").expect("writable");
     let socket = home.join("deadband.sock");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(&socket, "").expect("writable");
     let missing = home.join("gone");
     let launchd = Arc::new(FakeLaunchd::new(false));
@@ -367,7 +363,6 @@ fn a_dry_run_of_uninstall_says_which_files_it_would_leave() {
     let home = TestHome::new();
     write_plist(&home, &rendered(&home));
     let socket = home.join("deadband.sock");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(&socket, "").expect("writable");
     let launchd = Arc::new(FakeLaunchd::new(false));
 

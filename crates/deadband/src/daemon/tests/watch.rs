@@ -545,10 +545,6 @@ fn an_on_stuck_command_still_running_when_the_daemon_stops_serving_is_stopped_wi
     }
     let survived = test_kill_process(pid).is_ok();
     if survived {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test ends the background sleep that its own on_stuck script started"
-        )]
         let _ = kill_process(pid, Signal::KILL);
     }
     let _ = std::fs::remove_file(&file);

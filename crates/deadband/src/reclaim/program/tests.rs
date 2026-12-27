@@ -19,10 +19,6 @@ impl Directory {
 
     fn file(&self, name: &str, mode: u32) -> String {
         let path = self.0.join(name);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the program file a person would install"
-        )]
         std::fs::write(&path, "#!/bin/sh\n").expect("the file writes");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
             .expect("the mode is set");
