@@ -227,7 +227,7 @@ fn outcome(
     freed_bytes: Option<u64>,
     ended: Result<Failures, String>,
 ) -> Reclaimed {
-    let now = crate::clock::wall();
+    let now = crumbkit_clock::wall();
     let (failures, failed) = match ended {
         Ok(failures) => (failures, None),
         Err(failed) => (Failures::default(), Some(failed)),

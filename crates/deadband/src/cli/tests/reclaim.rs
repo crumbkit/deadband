@@ -157,9 +157,9 @@ fn start_daemon(test: &Test<Warn>, reclaimer: &Reclaimer) {
 
 /// Waits until the daemon on the test's socket answers.
 fn wait_for_daemon(test: &Test<Warn>) {
-    let deadline = crate::clock::now() + REPLY_WITHIN;
+    let deadline = crumbkit_clock::now() + REPLY_WITHIN;
     while crate::client::jobs(&test.machine.socket, REPLY_WITHIN).is_err() {
-        assert!(crate::clock::now() < deadline, "the daemon answers");
+        assert!(crumbkit_clock::now() < deadline, "the daemon answers");
         thread::yield_now();
     }
 }
@@ -167,14 +167,14 @@ fn wait_for_daemon(test: &Test<Warn>) {
 /// Asks for `deadband status --json` until `done` holds for its output, or
 /// fails after [`REPLY_WITHIN`].
 fn status_until(test: &Test<Warn>, done: impl Fn(&str) -> bool) -> String {
-    let deadline = crate::clock::now() + REPLY_WITHIN;
+    let deadline = crumbkit_clock::now() + REPLY_WITHIN;
     loop {
         let (code, out, err) = test.run(&["status", "--json"]);
         assert_eq!(code, 0, "{err}");
         if done(&out) {
             return out;
         }
-        assert!(crate::clock::now() < deadline, "{out}\n{}", test.log());
+        assert!(crumbkit_clock::now() < deadline, "{out}\n{}", test.log());
     }
 }
 

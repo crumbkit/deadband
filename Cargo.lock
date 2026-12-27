@@ -164,9 +164,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bf48adfeab5eface979469a01cca048edcfe539f5c003c1c613a791992362c8"
+checksum = "55f2b42e8cda94d768acb99d6971f12683d7f376702a4de5812c2e229e8b25fe"
 dependencies = [
  "clap",
  "clap_complete",
@@ -183,10 +183,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "crumbkit-codes"
-version = "0.9.2"
+name = "crumbkit-clock"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fda46f565eacac01854421733d7257c9a565fa7c2dd68d3b712a5406fcb3fda"
+checksum = "aa5e3f790e2aa83ab7ad9efa5f74a30fb098194ce3485a7e8cacb4929ecd40ad"
+
+[[package]]
+name = "crumbkit-codes"
+version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48c8868fe158e2f694b6b395ba74ef0a4d5aed9d584cf0cc5e4e8b2983693493"
 dependencies = [
  "crumbkit-derive",
  "schemars",
@@ -196,9 +202,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-derive"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f60ae2ac6c709126fe2e6dd9d37aa3f1dd4b901b9abfff6e56daf9ce3b8d0caa"
+checksum = "b584715f215e6b6ceaa99340318ea44300e9529944d3534453b4d2355c12e51b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -207,18 +213,18 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-durable"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78ec42bad022942506796763bbe5d632935e2179f1aa809c4a175c47ca13fae8"
+checksum = "d3b3a547567011fa6a4e83de913779a999dc17e362edeb7bb3269de2d03ec24f"
 dependencies = [
  "rustix",
 ]
 
 [[package]]
 name = "crumbkit-markdown"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c50c58898b9f5d6bf7d8f144978778ad1aecdacf7834226f6b61a746eefbd2bb"
+checksum = "e4f9d61b739ba5099e4223de1d5f819f4f8ea017a8dd2aa6ec5d6bf9f1884e20"
 dependencies = [
  "crumbkit",
  "serde",
@@ -227,9 +233,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-process"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4733cad1edb4a806f7c7897db5ff435d0f825322bca8b01d7197b6c281fff790"
+checksum = "f6baacebb40c1163942e47a92b7a3e0eb4b572c7ca07d8aa410b6ccb72f8cb13"
 dependencies = [
  "process-wrap",
  "rustix",
@@ -238,18 +244,18 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-signal"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "526eea0d2a94b665757857609845edd1d0861ffd9a2706c04f5147c676b68fd1"
+checksum = "35ae72bbd412201f614aa72aee79552f7ad4a6c27ed0e960c438178ebcb51238"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "crumbkit-skills"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93324ab6c4e35710a385ad4608897db8a893230b2ee8b2b60e281d1224a6eeb5"
+checksum = "06790feddcbeb955251cc7ca269d5b39567929f655b20ca59cc6ce95dee76e78"
 dependencies = [
  "clap",
  "crumbkit",
@@ -260,9 +266,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-test"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff3c288be3e76594107507cd2b75af1e3c35afc38cc9e1fe6b00bd5e27fcebca"
+checksum = "f8d4225e890fc8813d767de01ab869178a4b1aa21db1484e6af5fc645f08095c"
 dependencies = [
  "clap",
  "crumbkit",
@@ -277,9 +283,9 @@ dependencies = [
 
 [[package]]
 name = "crumbkit-usage"
-version = "0.9.2"
+version = "0.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7720479fffb0056e5853f84e014d2ae42443dc31ba0c37b4d54f815f21239ef5"
+checksum = "d559554d54f1c0a7310e353440591787db7eae063d5be88a1a58baed9f544b71"
 dependencies = [
  "clap",
  "crumbkit",
@@ -336,6 +342,7 @@ version = "0.6.0"
 dependencies = [
  "clap",
  "crumbkit",
+ "crumbkit-clock",
  "crumbkit-durable",
  "crumbkit-process",
  "crumbkit-skills",

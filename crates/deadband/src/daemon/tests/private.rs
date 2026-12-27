@@ -185,7 +185,7 @@ fn a_lock_file_that_is_a_symlink_is_refused_and_its_target_is_not_made() {
     let target = scratch.path().join("victim");
     let link = scratch.path().join("deadband.sock.lock");
     symlink(&target, &link).expect("the link is made");
-    assert!(PathLock::acquire(&link, crate::clock::now()).is_err());
+    assert!(PathLock::acquire(&link, crumbkit_clock::now()).is_err());
     assert!(!target.exists(), "the lock made the link's target");
 }
 
@@ -193,7 +193,7 @@ fn a_lock_file_that_is_a_symlink_is_refused_and_its_target_is_not_made() {
 fn a_regular_lock_file_is_locked_with_mode_0600() {
     let scratch = Scratch::new();
     let path = scratch.path().join("deadband.sock.lock");
-    let lock = PathLock::acquire(&path, crate::clock::now()).expect("the lock is free");
+    let lock = PathLock::acquire(&path, crumbkit_clock::now()).expect("the lock is free");
     assert_eq!(
         fs::metadata(&path).expect("the lock exists").mode() & 0o777,
         0o600

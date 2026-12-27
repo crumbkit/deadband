@@ -232,7 +232,7 @@ fn the_watcher_waits_on_its_connection_for_at_most_one_recheck_at_a_time() {
     // Both handles share one socket, so this one shows the watcher's timeout.
     let probe = client.try_clone().expect("the stream clones");
     let _lease = Lease::watched(client, Threads::new(1), &socket_path(), &job(), None);
-    let deadline = crate::clock::now() + WITHIN;
+    let deadline = crumbkit_clock::now() + WITHIN;
     loop {
         let timeout = probe.read_timeout().expect("the timeout reads");
         if let Some(timeout) = timeout {
@@ -241,7 +241,7 @@ fn the_watcher_waits_on_its_connection_for_at_most_one_recheck_at_a_time() {
             return;
         }
         assert!(
-            crate::clock::now() < deadline,
+            crumbkit_clock::now() < deadline,
             "the watcher waits on its connection with no limit"
         );
         pause(Duration::from_millis(1));

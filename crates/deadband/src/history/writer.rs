@@ -281,7 +281,7 @@ impl Writer {
         }
         make_state_dir(&self.directory)?;
         // A deadline that has passed tries the lock once.
-        match PathLock::acquire(&path, crate::clock::now()) {
+        match PathLock::acquire(&path, crumbkit_clock::now()) {
             Ok(lock) => {
                 self.lock = Some(lock);
                 self.refused = false;

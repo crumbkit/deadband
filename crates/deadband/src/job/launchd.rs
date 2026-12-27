@@ -155,7 +155,7 @@ impl Launchd for System {
     }
 
     fn now(&self) -> Instant {
-        crate::clock::now()
+        crumbkit_clock::now()
     }
 }
 
@@ -195,7 +195,7 @@ fn output(program: &str, words: &[&str], within: Duration) -> Result<Printed, Fa
         .stdout(Capture::tail(OUTPUT_LIMIT))
         .stderr(Capture::tail(OUTPUT_LIMIT))
         .scope(Scope::Child)
-        .deadline(crate::clock::now() + within);
+        .deadline(crumbkit_clock::now() + within);
     let finished = crumbkit_process::run(command, &options).map_err(|error| Failed {
         command: command_line(program, words),
         detail: match error {

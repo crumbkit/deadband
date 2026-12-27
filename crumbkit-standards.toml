@@ -6,11 +6,12 @@
 # this table and the index together.
 
 schema = "crumbkit/adoption/v1"
-standards = { version = "0.9.2", commit = "4cc0ece547e1e26ca53d204e1b5733aa7c92192d" }
+standards = { version = "0.9.3", commit = "d8658889cc236893348b43565da240dc6b4367f3" }
 
 # crates/deadband/Cargo.toml names crumbkit, crumbkit-durable,
 # crumbkit-process, crumbkit-skills and crumbkit-usage, and crumbkit-test as
-# a dev-dependency, which the crumbkit profile covers (KIT-7).
+# a dev-dependency, which the crumbkit profile covers (KIT-7). It also names
+# crumbkit-clock, which has no profile of its own.
 profiles = ["crumbkit", "crumbkit-durable", "crumbkit-process", "crumbkit-skills", "crumbkit-usage"]
 
 # One binding for each rule of the adopted profiles, so `trew report` lists

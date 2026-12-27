@@ -566,7 +566,7 @@ fn ended_row(script: &str) -> JobState {
     let test = Test::new(Fixed);
     test.start_daemon(1);
     test.run(&["run", "--label", "a", "--", "sh", "-c", script]);
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     loop {
         let timeline = crate::client::timeline(&test.machine.socket, REPLY_WITHIN)
             .expect("the daemon answers");
@@ -574,7 +574,7 @@ fn ended_row(script: &str) -> JobState {
         if let Some(state @ (JobState::Finished { .. } | JobState::Left { .. })) = state {
             return state;
         }
-        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{timeline:?}");
+        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN, "{timeline:?}");
     }
 }
 
@@ -1035,7 +1035,7 @@ fn status_lists_a_stuck_job_first_and_exits_1() {
 #[test]
 fn status_prints_a_reclaim_in_progress_after_the_jobs() {
     let test = Test::new(Fixed);
-    let now = crate::clock::wall();
+    let now = crumbkit_clock::wall();
     answer_status(
         &test,
         Jobs {
@@ -1056,7 +1056,7 @@ fn status_prints_a_reclaim_in_progress_after_the_jobs() {
 #[test]
 fn status_json_holds_the_reclaim_in_progress() {
     let test = Test::new(Fixed);
-    let now = crate::clock::wall();
+    let now = crumbkit_clock::wall();
     answer_status(
         &test,
         Jobs {

@@ -206,7 +206,7 @@ fn reply_line(up: u64) -> Vec<u8> {
 }
 
 fn phase(model: &Model) -> Phase {
-    model.phase(crate::clock::now(), 80, 16)
+    model.phase(crumbkit_clock::now(), 80, 16)
 }
 
 fn model() -> Model {

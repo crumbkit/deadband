@@ -72,7 +72,7 @@ pub fn run(
         .stderr(Capture::discard())
         .scope(Scope::Group)
         .cancel(cancel)
-        .overdue(crate::clock::now() + timeout, move |_| on_timeout());
+        .overdue(crumbkit_clock::now() + timeout, move |_| on_timeout());
     let finished =
         crumbkit_process::run(command.command(), &options).map_err(|error| match error {
             RunError::Start(error) | RunError::Run(error) => error,

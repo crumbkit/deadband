@@ -263,13 +263,13 @@ fn seat(path: &Path, label: &str, claimed: usize, ran_ms: u64) -> Client {
 /// Asks the daemon until `count` jobs run. A seat has no reply, and each
 /// request is an observable round trip.
 fn until_running(path: &Path, count: usize) -> Jobs {
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     loop {
         let listed = jobs(path);
         if listed.running.len() == count {
             return listed;
         }
-        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{listed:?}");
+        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN, "{listed:?}");
     }
 }
 
@@ -741,7 +741,7 @@ fn recording(max_jobs: usize, directory: &Path) -> (TestSocket, Arc<Mutex<Vec<u8
 /// of `kind` are there. The writer works on its own thread and each read is
 /// an observable step.
 fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     loop {
         let lines: Vec<Value> = lines_of(&directory.join(FILE))
             .into_iter()
@@ -750,7 +750,7 @@ fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
         if lines.len() >= count {
             return lines;
         }
-        assert!(crate::clock::since(begun) < REPLY_WITHIN, "{lines:?}");
+        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN, "{lines:?}");
     }
 }
 
@@ -758,10 +758,10 @@ fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
 /// lines, written or lost. The writer works on its own thread and each
 /// count is an observable step.
 fn until_handled(directory: &Path, count: u64) {
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     while handled(directory) < count {
         assert!(
-            crate::clock::since(begun) < REPLY_WITHIN,
+            crumbkit_clock::since(begun) < REPLY_WITHIN,
             "the writer handled {} of {count} lines",
             handled(directory)
         );
@@ -1011,14 +1011,14 @@ fn a_second_daemon_on_the_same_history_records_nothing_logs_one_line_and_admits_
     drop(client);
     lines_until(scratch.path(), "job", 1);
     let (second, second_log) = recording(1, scratch.path());
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     let text = loop {
         let text = String::from_utf8(crate::lock::take(&second_log).clone()).expect("UTF-8");
         if !text.is_empty() {
             break text;
         }
         assert!(
-            crate::clock::since(begun) < REPLY_WITHIN,
+            crumbkit_clock::since(begun) < REPLY_WITHIN,
             "the second daemon's log stayed empty"
         );
     };
@@ -1066,14 +1066,14 @@ fn a_daemon_writes_a_machine_line_at_each_interval_with_the_queue_and_the_load()
     let mut client = Client::ask(&path, "a");
     assert_eq!(client.reply(), granted(1));
     let _waiting = Client::ask(&path, "b");
-    let begun = crate::clock::now();
+    let begun = crumbkit_clock::now();
     let line = loop {
         let lines = lines_until(scratch.path(), "machine", 1);
         if let Some(line) = lines.into_iter().find(|line| line["waiting"] == 1) {
             break line;
         }
         assert!(
-            crate::clock::since(begun) < REPLY_WITHIN,
+            crumbkit_clock::since(begun) < REPLY_WITHIN,
             "no line shows a waiting job"
         );
     };
