@@ -25,8 +25,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - deadband builds with crumbkit 0.9.3 and reads the clock through
   crumbkit-clock, so it keeps no clock module of its own. Its times and
   deadlines are unchanged.
-- deadband's test code calls the methods that clippy.toml refuses with no
-  exception. Production code is checked as before.
+- deadband's test code may now call the methods that clippy.toml refuses,
+  without an exception. Production code is checked as before.
 
 ## [0.6.0] - 2026-12-25
 
