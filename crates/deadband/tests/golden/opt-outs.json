@@ -2,6 +2,36 @@
   "schema": "deadband/opt-outs/v2",
   "data": [
     {
+      "rule": "examples/run",
+      "applies_to": "deadband self usage",
+      "reason": "The report reads the runs of the last 7 days by the real clock, so a fixed usage log falls out of its window; tests/usage.rs writes a fresh log and checks each report's count line.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "deadband self figures list",
+      "reason": "The report reads the runs of the last 7 days by the real clock, so a fixed usage log falls out of its window; tests/usage.rs writes a fresh log and checks each report's count line.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "deadband self runs list",
+      "reason": "The report reads the runs of the last 7 days by the real clock, so a fixed usage log falls out of its window; tests/usage.rs writes a fresh log and checks each report's count line.",
+      "costs": [
+        "The examples are not run, so help can show an example that fails.",
+        "The command's output weight counts 0 bytes, so its path weight is too low."
+      ],
+      "budget": null
+    },
+    {
       "rule": "exit-codes/shell-code",
       "applies_to": "deadband run",
       "reason": "run exits with 126 when the job's program is found but cannot start and with 127 when it is not found, the meanings that env and timeout give these codes",
@@ -58,6 +88,11 @@
       "declaration": "passes-on-exit",
       "applies_to": "deadband run",
       "declares": "The command exits with the exit code of the job."
+    },
+    {
+      "declaration": "text-line",
+      "applies_to": "deadband schemas list",
+      "declares": "The text prints each row as the line <ID> in place of a table row."
     },
     {
       "declaration": "text-line",

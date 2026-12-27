@@ -7,9 +7,9 @@ ten minutes in the terminal. On macOS, `deadband service install` makes
 launchd run the daemon at login.
 
 Three more commands describe deadband to a program or an agent.
-`deadband commands list` lists every command with its arguments and
-examples. `deadband schemas list` lists the JSON documents that
-deadband prints and the format of its config file, and
+`deadband commands list --all` lists every command with its arguments and
+examples. `deadband schemas list` lists the ids of the JSON documents that
+deadband prints and of the format of its config file, and
 `deadband schemas show <ID>` prints the JSON Schema of each one.
 
 ## Installing
