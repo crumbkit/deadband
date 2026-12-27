@@ -105,10 +105,6 @@ mod forwarding {
             while !ready.exists() && crumbkit_clock::now() < deadline {
                 std::thread::yield_now();
             }
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the test plays the caller of deadband run, which sends the signal"
-            )]
             let _ = kill_process(getpid(), signal);
         })
     }
@@ -492,10 +488,6 @@ mod reclaimer {
     impl Drop for Background {
         fn drop(&mut self) {
             if let Some(pid) = self.pid() {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "the test ends the background sleep that its own script started"
-                )]
                 let _ = kill_process(pid, Signal::KILL);
             }
             let _ = std::fs::remove_file(&self.0);

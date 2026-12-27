@@ -60,13 +60,13 @@ status.
 ## Rules that shape the code
 
 - Only the throttle module changes a job's priority. clippy's
-  `disallowed-methods` refuses those calls everywhere else.
+  `disallowed-methods` refuses those calls in all other production code.
 - deadband never ends a job of its own choosing and sends no signal of its own
   choosing to one. The one exception, decided by the owner on 2026-11-13, is that
   `deadband run` passes a SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1 or
   SIGUSR2 it received on to its job, unchanged, unless it inherited that
   signal as ignored, and only the job module (`job/forward.rs`) does it.
-  clippy's `disallowed-methods` refuses `kill_process` everywhere else.
+  `disallowed-methods` refuses `kill_process` in other production code.
 - When the daemon cannot be reached or does not answer, the job runs at once
   and `deadband run` says why in one line on standard error. When a daemon
   closes the connection of a queued job, `deadband run` asks again for 5

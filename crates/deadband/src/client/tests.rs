@@ -509,10 +509,6 @@ fn timeline_from_a_daemon_that_drips_bytes_stops_at_the_deadline() {
     thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("the client connects");
         while std::io::Write::write_all(&mut stream, b" ").is_ok() {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the fake daemon drips one byte at a time, with no event to wait on"
-            )]
             thread::sleep(Duration::from_millis(5));
         }
     });

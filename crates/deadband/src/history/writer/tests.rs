@@ -14,10 +14,6 @@ fn a_rotation_skips_the_rename_when_another_file_replaced_the_history_file() {
     let (mut writer, _) = writer(scratch.path(), 1024 * 1024);
     writer.append(&machine(1));
     let path = scratch.path().join(FILE);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the test moves a fixture aside, and a failed move only fails that test"
-    )]
     std::fs::rename(&path, scratch.path().join("moved-away")).expect("the file moves");
     write_file(&path, "{\"other\":1}\n").expect("the replacement writes");
     writer.limit = 0;

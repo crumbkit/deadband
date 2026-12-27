@@ -235,11 +235,9 @@ fn start_reader() -> io::Result<Reader> {
     let delay = READING_DELAY.with(std::cell::Cell::get);
     spawn::thread("deadband-reclaimer-read", move || {
         if let Ok(stdout) = for_reader.recv() {
+            // A test stands in for a reading thread that the operating
+            // system runs late.
             #[cfg(test)]
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a test stands in for a reading thread that the operating system runs late"
-            )]
             std::thread::sleep(delay);
             read_until_exit(stdout, &hears_exit, &to_waiter);
         }

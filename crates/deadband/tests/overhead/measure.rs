@@ -1,11 +1,6 @@
 //! Takes the attempts of each measure: the control before and after, the
 //! load, and the samples.
 
-#![expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the benchmark reads the clock to time the daemon and its control"
-)]
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -27,10 +22,6 @@ const CONTROL_TRIPS: usize = 1_000;
 
 /// Waits for `duration`.
 pub(crate) fn pause(duration: Duration) {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the benchmark measures the daemon over a fixed window of wall time"
-    )]
     std::thread::sleep(duration);
 }
 
@@ -178,10 +169,6 @@ pub(crate) fn startup(scratch: &Scratch, number: usize) -> u64 {
 fn time(scratch: &Scratch, program: &Path, args: &[&str]) -> u64 {
     let mut command = scratch.command(program, args);
     let started = Instant::now();
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the benchmark times the built binary, as a person would run it"
-    )]
     let status = command
         .status()
         .unwrap_or_else(|error| panic!("{} did not run: {error}", program.display()));

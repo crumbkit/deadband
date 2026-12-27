@@ -32,7 +32,6 @@ fn plist_path(home: &Path) -> PathBuf {
 
 fn write_plist(home: &Path) {
     std::fs::create_dir_all(home.join("Library/LaunchAgents")).expect("writable");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(plist_path(home), "<plist version=\"1.0\"></plist>\n").expect("writable");
 }
 
@@ -317,7 +316,6 @@ fn service_install_counts_the_jobs_of_the_daemon_under_the_getconf_directory_wha
     let dir = short_dir("install");
     let home = TestHome::new();
     std::fs::create_dir_all(home.join("Library/LaunchAgents")).expect("writable");
-    #[expect(clippy::disallowed_methods, reason = "the test writes a fixture")]
     std::fs::write(
         plist_path(&home),
         "<plist version=\"1.0\"><dict></dict></plist>\n",

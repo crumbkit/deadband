@@ -1,10 +1,7 @@
 //! Tests of a `--label` that holds a control character, through the built
 //! binary and a daemon that the test starts on a socket of its own.
 #![cfg(test)]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the test runs the built binary as a person would, and stops the daemon it started"
-)]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 #![expect(
     clippy::disallowed_types,
     reason = "the test holds the daemon it started, to stop it when it ends"

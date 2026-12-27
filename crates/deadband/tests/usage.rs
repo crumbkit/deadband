@@ -4,10 +4,7 @@
 //! log stays within its size limit (crumbkit's KIT-8, KIT-USE-1 and
 //! KIT-USE-2).
 #![cfg(test)]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "the test runs the built binary as a person would, and reads and writes the usage log in a state directory of its own"
-)]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

@@ -6,6 +6,7 @@
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
 #![cfg(test)]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -13,10 +14,6 @@ use std::path::Path;
 use deadband::{environment, socket};
 
 /// Returns the table that the file `name` at the repository root holds.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn declaration(name: &str) -> toml::Table {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -100,10 +97,6 @@ fn variable(name: &str) -> toml::Table {
 
 /// Returns the lines of AGENTS.md, which lists the commands of the
 /// pull-request lane.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "BASE-5: the test reads a file of the repository or of its temporary home"
-)]
 fn lane() -> Vec<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../AGENTS.md");
     let text = std::fs::read_to_string(path).expect("AGENTS.md is at the repository root");

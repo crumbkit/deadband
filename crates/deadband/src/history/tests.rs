@@ -65,10 +65,6 @@ impl Drop for Scratch {
 
 /// Writes `text` to `path`, as the fixture of a test.
 pub(crate) fn write_file(path: impl AsRef<Path>, text: impl AsRef<[u8]>) -> std::io::Result<()> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test writes its fixture, and a torn or partial fixture only fails that test"
-    )]
     std::fs::write(path, text)
 }
 
@@ -960,10 +956,6 @@ fn a_writer_whose_file_is_replaced_appends_to_the_file_now_at_the_path() {
     writer.append(&machine(1));
     let other = scratch.path().join("other.jsonl");
     write_file(&other, "{\"other\":1}\n").expect("the file writes");
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test replaces the history file to show that the writer follows the path"
-    )]
     std::fs::rename(&other, &file).expect("the file is replaced");
     writer.append(&machine(2));
     let lines = lines_of(&file);

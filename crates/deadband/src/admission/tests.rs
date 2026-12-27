@@ -36,10 +36,6 @@ impl Config {
 
     /// Writes the priority file with `words`.
     fn with_words(self, words: &str) -> Self {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the test writes the priority file a person would write"
-        )]
         std::fs::write(self.priority(), words).expect("the priority file is written");
         self
     }
