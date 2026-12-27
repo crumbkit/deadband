@@ -32,6 +32,26 @@
       "budget": null
     },
     {
+      "rule": "examples/run",
+      "applies_to": "deadband run --label tests -- cargo test",
+      "reason": "The example runs `cargo test` as a job, which would start a build.",
+      "costs": [
+        "The example is not run, so help can show an example that fails.",
+        "The example's output is not counted, so the command's output weight is too low when this example prints the most."
+      ],
+      "budget": null
+    },
+    {
+      "rule": "examples/run",
+      "applies_to": "deadband daemon --max-jobs 2",
+      "reason": "The example starts the daemon in the foreground, which does not exit.",
+      "costs": [
+        "The example is not run, so help can show an example that fails.",
+        "The example's output is not counted, so the command's output weight is too low when this example prints the most."
+      ],
+      "budget": null
+    },
+    {
       "rule": "exit-codes/shell-code",
       "applies_to": "deadband run",
       "reason": "run exits with 126 when the job's program is found but cannot start and with 127 when it is not found, the meanings that env and timeout give these codes",

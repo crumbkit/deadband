@@ -25,6 +25,16 @@ const ALLOW: &[Allow] = &[
     Allow::new(Rule::Examples, "self usage", DAILY),
     Allow::new(Rule::Examples, "self figures list", DAILY),
     Allow::new(Rule::Examples, "self runs list", DAILY),
+    Allow::example(
+        "run",
+        &["--label", "tests", "--", "cargo", "test"],
+        "The example runs `cargo test` as a job, which would start a build.",
+    ),
+    Allow::example(
+        "daemon",
+        &["--max-jobs", "2"],
+        "The example starts the daemon in the foreground, which does not exit.",
+    ),
     Allow::new(
         Rule::ShellExitCode,
         "run",
