@@ -6,8 +6,8 @@
 # std::fs::hard_link is the one KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
 # owning module, which suppresses the lint with #[expect] and a reason
 # (BASE-5). The environment, process, priority and entry-point effects have
-# owning modules, and their reasons name them. crates/deadband/src/clock.rs
-# owns the clock and crates/deadband/src/files.rs owns reading files.
+# owning modules, and their reasons name them. The crumbkit_clock crate owns
+# the clock and crates/deadband/src/files.rs owns reading files.
 # crates/deadband/src/lock.rs takes every std::sync lock (BASE-50). The DUR-1 entries have no
 # atomic writer in deadband: crumbkit-durable writes the launchd plist, and
 # crates/deadband/src/history/writer.rs appends to the job history under the
@@ -35,12 +35,12 @@ disallowed-methods = [
     { path = "std::env::remove_var", reason = "build a snapshot in the test instead" },
     { path = "std::env::current_dir", reason = "read the directory from the snapshot" },
     { path = "std::env::set_current_dir", reason = "pass the directory to the operation instead" },
-    # BASE-5: the clock, which crates/deadband/src/clock.rs owns
-    { path = "std::time::Instant::now", reason = "read the time through crates/deadband/src/clock.rs" },
-    { path = "std::time::Instant::elapsed", reason = "read the time through crates/deadband/src/clock.rs" },
-    { path = "std::time::SystemTime::now", reason = "read the time through crates/deadband/src/clock.rs" },
-    { path = "std::time::SystemTime::elapsed", reason = "read the time through crates/deadband/src/clock.rs" },
-    { path = "tokio::time::Instant::now", reason = "read the time through crates/deadband/src/clock.rs", allow-invalid = true },
+    # BASE-5: the clock, which the crumbkit_clock crate owns
+    { path = "std::time::Instant::now", reason = "read the time through crumbkit_clock" },
+    { path = "std::time::Instant::elapsed", reason = "read the time through crumbkit_clock" },
+    { path = "std::time::SystemTime::now", reason = "read the time through crumbkit_clock" },
+    { path = "std::time::SystemTime::elapsed", reason = "read the time through crumbkit_clock" },
+    { path = "tokio::time::Instant::now", reason = "read the time through crumbkit_clock and convert it with Instant::from_std", allow-invalid = true },
     # BASE-5: reading the file system, which crates/deadband/src/files.rs owns
     { path = "std::fs::read", reason = "read files through crates/deadband/src/files.rs" },
     { path = "std::fs::read_to_string", reason = "read files through crates/deadband/src/files.rs" },
@@ -81,8 +81,8 @@ disallowed-methods = [
     # BASE-7
     { path = "std::process::exit", reason = "return the exit code from main so destructors run" },
     # BASE-11
-    { path = "std::thread::sleep", reason = "wait for an observable signal, or sleep in the clock owner" },
-    { path = "tokio::time::sleep", reason = "wait for an observable signal, or sleep in the clock owner", allow-invalid = true },
+    { path = "std::thread::sleep", reason = "wait for an observable signal, or pause through crumbkit_clock" },
+    { path = "tokio::time::sleep", reason = "wait for an observable signal, or sleep in the async timer owner", allow-invalid = true },
     # CLI-1
     { path = "std::io::stdout", reason = "write through the output module" },
     { path = "std::io::stderr", reason = "write through the output module" },

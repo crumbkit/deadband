@@ -120,7 +120,7 @@ fn tick(
 ) {
     let polled = client::timeline(socket, within);
     let load = probe.sample().ok().map(|sample| sample.load_1m);
-    model.observe(crate::clock::now(), polled, load);
+    model.observe(crumbkit_clock::now(), polled, load);
     model.note_disk(home.and_then(|home| probe.disk(home).ok()));
 }
 
@@ -150,12 +150,12 @@ fn watch<P: Probe>(
     machine: &Machine<P>,
 ) -> io::Result<u8> {
     loop {
-        let next = crate::clock::now() + POLL_EVERY;
+        let next = crumbkit_clock::now() + POLL_EVERY;
         let home = machine.environment.home.as_deref();
         tick(model, &machine.socket, home, &machine.probe, POLL_WITHIN);
-        screen.draw(|frame| view::draw(frame.buffer_mut(), model, crate::clock::now()))?;
+        screen.draw(|frame| view::draw(frame.buffer_mut(), model, crumbkit_clock::now()))?;
         loop {
-            let wait = next.saturating_duration_since(crate::clock::now());
+            let wait = crumbkit_clock::left(next);
             if wait.is_zero() || !event::poll(wait)? {
                 break;
             }
@@ -164,7 +164,8 @@ fn watch<P: Probe>(
                 return Ok(code);
             }
             if matches!(event, Event::Resize(..)) {
-                screen.draw(|frame| view::draw(frame.buffer_mut(), model, crate::clock::now()))?;
+                screen
+                    .draw(|frame| view::draw(frame.buffer_mut(), model, crumbkit_clock::now()))?;
             }
         }
     }

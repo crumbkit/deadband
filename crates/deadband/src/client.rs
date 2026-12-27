@@ -269,10 +269,7 @@ struct Deadline {
 impl Deadline {
     /// Returns the time left before `at`, or an error once it has passed.
     fn left(&self) -> io::Result<Option<Duration>> {
-        match self
-            .at
-            .map(|at| at.saturating_duration_since(crate::clock::now()))
-        {
+        match self.at.map(crumbkit_clock::left) {
             Some(left) if left.is_zero() => Err(ErrorKind::TimedOut.into()),
             left => Ok(left),
         }
@@ -312,7 +309,7 @@ fn exchange(
     peer: PeerUid,
 ) -> Result<(BufReader<Deadline>, Reply), Unasked> {
     let stream = connect_checked(path, peer)?;
-    let at = Some(crate::clock::now() + answer_within);
+    let at = Some(crumbkit_clock::now() + answer_within);
     let mut reader = BufReader::new(Deadline { stream, at });
     write_line(reader.get_mut(), request).map_err(|error| match error.kind() {
         ErrorKind::WouldBlock | ErrorKind::TimedOut => Unasked::Silent {

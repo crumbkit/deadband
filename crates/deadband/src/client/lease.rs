@@ -114,7 +114,7 @@ impl Lease {
                 path: path.to_owned(),
                 job: job.clone(),
                 threads,
-                started: crate::clock::now(),
+                started: crumbkit_clock::now(),
                 notices: notices.cloned(),
             };
             spawn::thread("deadband-lease", move || watcher.run(read))
@@ -388,7 +388,7 @@ impl Watcher {
         let seat = Request::Seat {
             job: self.job.clone(),
             threads: self.threads,
-            ran: Ago::between(self.started, crate::clock::now()),
+            ran: Ago::between(self.started, crumbkit_clock::now()),
         };
         self.seat.install(stream, &seat).then_some(read)
     }

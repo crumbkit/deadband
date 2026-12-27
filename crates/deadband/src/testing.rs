@@ -166,7 +166,7 @@ impl crate::job::launchd::Launchd for FakeLaunchd {
 
     fn now(&self) -> Instant {
         static START: OnceLock<Instant> = OnceLock::new();
-        *START.get_or_init(crate::clock::now) + self.elapsed()
+        *START.get_or_init(crumbkit_clock::now) + self.elapsed()
     }
 }
 

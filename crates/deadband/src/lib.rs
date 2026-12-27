@@ -4,7 +4,6 @@ pub mod admission;
 pub mod admit;
 pub mod cli;
 pub mod client;
-mod clock;
 pub mod daemon;
 pub mod environment;
 mod file_id;

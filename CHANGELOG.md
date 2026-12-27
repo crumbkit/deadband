@@ -22,6 +22,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - deadband builds with crumbkit 0.9.2. A config age that does not parse,
   such as `reclaim_timeout` or `stuck_after`, is now refused with
   crumbkit's message, which lists the units with examples.
+- deadband builds with crumbkit 0.9.3 and reads the clock through
+  crumbkit-clock, so it keeps no clock module of its own. Its times and
+  deadlines are unchanged.
 
 ## [0.6.0] - 2026-12-25
 

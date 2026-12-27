@@ -128,7 +128,7 @@ struct State {
 impl State {
     /// Returns the state of a daemon that starts now and has no job.
     fn new(settings: Settings, reading: Option<Reading>, reserve_lanes: bool) -> Self {
-        let now = crate::clock::now();
+        let now = crumbkit_clock::now();
         Self {
             queue: Queue::default(),
             reading,
@@ -160,7 +160,7 @@ impl State {
     /// Notes that the reclaim that began did not run, so the rule rests
     /// the resource and the history shows nothing of it.
     fn skip_reclaim(&mut self) {
-        self.watch.skipped(crate::clock::now());
+        self.watch.skipped(crumbkit_clock::now());
         self.reclaims.finish();
     }
 
@@ -174,7 +174,7 @@ impl State {
         let disk_short = reading
             .and_then(|reading| reading.disk)
             .is_some_and(|disk| disk_critical(&disk));
-        let now = crate::clock::now();
+        let now = crumbkit_clock::now();
         let resource = self
             .watch
             .observe(&self.settings.reclaim, memory_short, disk_short, now)?;
@@ -329,12 +329,12 @@ fn sample(
             return ending.poisoned();
         };
         state.reading = reading;
-        state.read_at = crate::clock::now();
+        state.read_at = crumbkit_clock::now();
         state.stale_noted = false;
         state.reserve_lanes = reserve_lanes;
         state.observe();
         let replies = state.grant();
-        state.write_machine(crate::clock::now());
+        state.write_machine(crumbkit_clock::now());
         let reclaim = state.reclaim_now().map(|resource| {
             let config = state.settings.reclaim.clone();
             let lock_directory = state.settings.history.clone();
