@@ -32,9 +32,9 @@ clap = { version = "4.6.7", default-features = false, features = ["std", "derive
 # writes a config file's TOML error in one line with its line and column.
 crumbkit = { version = "0.9.3", features = ["derive", "complete", "toml"] }
 # crumbkit-clock reads the monotonic clock and the wall clock for deadband's
-# library and binary (BASE-5 of the Rust standards); the integration tests
-# read the clock under their own `expect`s. Its `since` and `left` saturate
-# at zero. It depends on nothing beyond std.
+# library and binary (BASE-5 of the Rust standards); code compiled only for
+# tests may read the clock directly, as BASE-5 allows. Its `since` and
+# `left` saturate at zero. It depends on nothing beyond std.
 crumbkit-clock = "0.9.3"
 # crumbkit-skills gives the `deadband` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that deadband embeds into

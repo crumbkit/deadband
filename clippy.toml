@@ -5,7 +5,9 @@
 # entries also serve crumbkit's KIT-DUR-1 and KIT-DUR-2, and
 # std::fs::hard_link is the one KIT-DUR-1 entry the Rust standards lack. Each effect belongs to one
 # owning module, which suppresses the lint with #[expect] and a reason
-# (BASE-5). The environment, process, priority and entry-point effects have
+# (BASE-5). Code compiled only for tests may call the disallowed methods:
+# crates/deadband/src/lib.rs and each integration test file that calls one
+# lift the lint under cfg(test). The environment, process, priority and entry-point effects have
 # owning modules, and their reasons name them. The crumbkit_clock crate owns
 # the clock and crates/deadband/src/files.rs owns reading files.
 # crates/deadband/src/lock.rs takes every std::sync lock (BASE-50). The DUR-1 entries have no

@@ -1,5 +1,7 @@
 //! deadband keeps a busy machine usable while many heavy jobs compete for it.
 
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
+
 pub mod admission;
 pub mod admit;
 pub mod cli;

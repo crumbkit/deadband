@@ -8,6 +8,7 @@
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
 #![cfg(test)]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -834,5 +835,59 @@ fn no_production_rs_file_is_longer_than_1000_lines() {
     assert!(
         over.is_empty(),
         "split each file over {MAX_LINES} lines by responsibility (BASE-21): {over:?}"
+    );
+}
+
+/// The line at the library's root that lets code compiled only for tests
+/// call the methods that clippy.toml refuses (BASE-5).
+const TEST_CODE_ALLOWANCE: &str =
+    r#"#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]"#;
+
+/// Appends to `found` the path of each `.rs` file under `directory`, test
+/// files included.
+fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
+    let entries = std::fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("{} lists: {error}", directory.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("{} lists: {error}", directory.display()))
+            .path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn src_lib_rs_alone_lifts_the_effect_lint_and_only_for_test_code() {
+    // rustfmt splits a long attribute over lines, so the search ignores
+    // whitespace.
+    let lifts = |text: &str| {
+        let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        compact.matches("allow(clippy::disallowed_methods").count()
+    };
+    let src = root().join("crates/deadband/src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    let lifting: BTreeSet<PathBuf> = files
+        .into_iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("{} reads: {error}", path.display()));
+            lifts(&text) > 0
+        })
+        .collect();
+    assert_eq!(
+        lifting,
+        BTreeSet::from([src.join("lib.rs")]),
+        "BASE-5: no file under crates/deadband/src but the library's root lifts disallowed_methods"
+    );
+    let lib = std::fs::read_to_string(src.join("lib.rs")).expect("lib.rs is readable");
+    assert_eq!(lifts(&lib), 1, "lib.rs lifts disallowed_methods once");
+    assert!(
+        lib.lines().any(|line| line == TEST_CODE_ALLOWANCE),
+        "lib.rs lifts disallowed_methods only for test code, with exactly {TEST_CODE_ALLOWANCE}"
     );
 }

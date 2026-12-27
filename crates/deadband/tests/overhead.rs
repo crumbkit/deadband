@@ -19,6 +19,7 @@
 //! quiet; the load average decides nothing.
 
 #![cfg(target_os = "macos")]
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 
 // The helpers sit in a test-only module, so clippy treats them as test code,
 // as the helpers of tests/run.rs do.

@@ -1,5 +1,6 @@
 //! Tests of `deadband run` and `deadband daemon` through the built binary,
 //! which are the plan's acceptance checks.
+#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

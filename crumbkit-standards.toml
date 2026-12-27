@@ -104,7 +104,7 @@ note = "The daemon's socket lock, the service lock, the reclaim lock and the job
 rule = "KIT-PROC-1"
 owners = ["crates/deadband/src/job/on_stuck.rs", "crates/deadband/src/job/launchd.rs"]
 checks = ["the PROC-1 entries of clippy.toml, which hold the KIT-PROC-1 entries of baseline/clippy/crumbkit-process.toml"]
-note = "on_stuck.rs runs the on_stuck command and launchd.rs runs /bin/launchctl through crumbkit_process::run. The other starts carry #[expect] with a reason, and the exception below covers them."
+note = "on_stuck.rs runs the on_stuck command and launchd.rs runs /bin/launchctl through crumbkit_process::run. The other starts in production code carry #[expect] with a reason, and the exception below covers them. Code compiled only for tests starts programs with no disallowed_methods exception (BASE-5); crates/deadband/tests/label.rs, run.rs and overhead/daemon.rs keep a disallowed_types expect for the std::process::Child they hold."
 
 [[binding]]
 rule = "KIT-SKILL-1"
