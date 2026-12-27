@@ -27,6 +27,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deadlines are unchanged.
 - deadband's test code may now call the methods that clippy.toml refuses,
   without an exception. Production code is checked as before.
+- deadband builds with crumbkit 0.9.4. Lists print at most 20 rows of
+  text unless you type `--limit` or `--all`, and a line after the rows
+  names the command for the rest. `self usage --json` prints at most 25
+  rows unless you type `--all`.
 
 ## [0.6.0] - 2026-12-25
 

@@ -16,8 +16,25 @@ use deadband::cli::{Cli, TOOL};
 use deadband::probe::{MACHINE_UNREADABLE, MACHINE_UNSUPPORTED};
 use deadband::tui::{TOP_NOT_A_TERMINAL, TOP_TERMINAL_FAILED};
 
+/// The reason that the example checks skip the examples of `self usage`,
+/// `self figures list` and `self runs list`.
+const DAILY: &str = "The report reads the runs of the last 7 days by the real clock, so a fixed usage log falls out of its window; tests/usage.rs writes a fresh log and checks each report's count line.";
+
 /// deadband's opt-outs from crumbkit's conventions, which every check reads.
 const ALLOW: &[Allow] = &[
+    Allow::new(Rule::Examples, "self usage", DAILY),
+    Allow::new(Rule::Examples, "self figures list", DAILY),
+    Allow::new(Rule::Examples, "self runs list", DAILY),
+    Allow::example(
+        "run",
+        &["--label", "tests", "--", "cargo", "test"],
+        "The example runs `cargo test` as a job, which would start a build.",
+    ),
+    Allow::example(
+        "daemon",
+        &["--max-jobs", "2"],
+        "The example starts the daemon in the foreground, which does not exit.",
+    ),
     Allow::new(
         Rule::ShellExitCode,
         "run",
@@ -35,7 +52,8 @@ const ALLOW: &[Allow] = &[
 ];
 
 /// deadband's built binary and the directory of its golden files.
-const EXAMPLES: Examples<'_> = Examples::new(env!("CARGO_BIN_EXE_deadband"), "tests/golden");
+const EXAMPLES: Examples<'_> =
+    Examples::new(env!("CARGO_BIN_EXE_deadband"), "tests/golden").allow(ALLOW);
 
 /// deadband's declared codes, which no command line provokes on demand.
 const UNPROVOKED: &[Unprovoked<'_>] = &[

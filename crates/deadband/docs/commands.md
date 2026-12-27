@@ -201,7 +201,7 @@ List deadband's commands with their arguments, examples and columns
 ### Arguments
 
 - `<PATH>`: The names of the commands below the root that lead to the branch, such as `books list`. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -240,7 +240,7 @@ List the JSON documents that deadband prints and the files it reads
 
 ### Arguments
 
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -263,6 +263,8 @@ deadband schemas list
 - `commands`: The command lines that print the document. It is empty for the failure document, which every command prints when it fails with --json, and for a file format.
 
 Effects: read-only, closed-world.
+
+Text: one line per row, `<ID>`; --fields and --long print a table.
 
 ## `deadband schemas show`
 
@@ -306,6 +308,8 @@ Report the patterns in deadband's usage log where callers waste effort
 - `--since <DURATION>`: How far back to read the usage log, such as 12h, 7d or 2w. Default: `7d`.
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
+- `--all`: Print every row
 
 ### Examples
 
@@ -348,7 +352,7 @@ List the figures of each command in deadband's usage log
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
@@ -406,7 +410,7 @@ List each run in deadband's usage log, grouped by session
 - `--log <FILE>`: Read this usage log instead of the tool's own
 - `--exclude-program <NAME>`: Leave out the runs that a program with this name marked, such as a test runner. Takes more than one value.
 - `--context <LABEL>`: Keep only the runs that reported this context, such as project. Takes more than one value.
-- `--limit <N>`: Print at most this many rows. Default: `25`.
+- `--limit <N>`: Print at most this many rows; without it, text prints at most 20. Default: `25`.
 - `--all`: Print every row
 
 ### Examples
