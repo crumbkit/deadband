@@ -31,6 +31,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   text unless you type `--limit` or `--all`, and a line after the rows
   names the command for the rest. `self usage --json` prints at most 25
   rows unless you type `--all`.
+- deadband builds with crumbkit 0.9.5. `schemas list` and `commands list`
+  end at their last row or count line, without the `Next:` step or the
+  exit-codes note, unless you type `--all`, `--long`, `--fields` or
+  `--limit`.
 
 ## [0.6.0] - 2026-12-25
 
