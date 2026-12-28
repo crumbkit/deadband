@@ -30,28 +30,28 @@ clap = { version = "4.6.7", default-features = false, features = ["std", "derive
 # the complete feature answers a shell's completion request and gives
 # `deadband completion install`, `check` and `print`, and the toml feature
 # writes a config file's TOML error in one line with its line and column.
-crumbkit = { version = "0.9.4", features = ["derive", "complete", "toml"] }
+crumbkit = { version = "0.9.5", features = ["derive", "complete", "toml"] }
 # crumbkit-clock reads the monotonic clock and the wall clock for deadband's
 # library and binary (BASE-5 of the Rust standards); code compiled only for
 # tests may read the clock directly, as BASE-5 allows. Its `since` and
 # `left` saturate at zero. It depends on nothing beyond std.
-crumbkit-clock = "0.9.4"
+crumbkit-clock = "0.9.5"
 # crumbkit-skills gives the `deadband` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that deadband embeds into
 # the agent skills directories and check the installed copies.
-crumbkit-skills = "0.9.4"
+crumbkit-skills = "0.9.5"
 # crumbkit-usage keeps deadband's usage log, one line per run that records
 # the run's shape and never a value the caller typed, and gives the `self`
 # commands that read it back (crumbkit's KIT-8, KIT-USE-1 and KIT-USE-2).
 # 0.6.16 is the first release whose log `DEADBAND_USAGE_LOG=off` turns off.
-crumbkit-usage = "0.9.4"
+crumbkit-usage = "0.9.5"
 # crumbkit-durable writes the launchd plist through a new temporary file and
 # a rename, so launchd reads the old plist or the new one and never part of
 # either. Its PathLock takes the daemon's socket lock, the service lock, the
 # reclaim lock and the job history's lock, and its private_dir makes and
 # checks the daemon's fallback socket directory. crumbkit already depends on
 # it.
-crumbkit-durable = "0.9.4"
+crumbkit-durable = "0.9.5"
 # crumbkit-process runs the `on_stuck` command and `/bin/launchctl`. It
 # starts the `on_stuck` command in a process group of its own and kills what
 # the command leaves running in that group when it exits, and it keeps only
@@ -59,7 +59,7 @@ crumbkit-durable = "0.9.4"
 # 0.6.10 found that both runs fit its API. On macOS and Linux it adds itself
 # and zeroize to the build; crumbkit already depends on rustix. Its
 # Windows-only process-wrap is in Cargo.lock and is never built here.
-crumbkit-process = "0.9.4"
+crumbkit-process = "0.9.5"
 # serde and schemars derive the JSON form and the JSON Schema of the sample
 # that `deadband status --json` prints. crumbkit already depends on both.
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
@@ -123,7 +123,7 @@ libc = "0.2.191"
 # crumbkit-test checks the command's tool record, effects, documents,
 # schemas, exit codes, failure codes and recoveries against crumbkit's
 # conventions.
-crumbkit-test = "0.9.4"
+crumbkit-test = "0.9.5"
 
 [lints]
 workspace = true
