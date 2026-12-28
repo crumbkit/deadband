@@ -1,6 +1,8 @@
 # deadband's standards, which trew reads to write the report that the
 # `compliance` job in .github/workflows/ci.yml uploads from every run of
-# ci.yml on main that is not a pull request.
+# ci.yml on main that is not a pull request. The `standards` job runs
+# `trew report --gate` on each pull request, after the `lane`, `macos` and
+# `file-size` jobs.
 # https://github.com/crumbkit/trew/blob/v0.9.0/docs/standards-toml.md
 # describes this file and the index.
 #
@@ -42,18 +44,19 @@ index = "standards/repo-standards.toml"
 # one result, which the report counts in the concern group Tests. Each case
 # takes its job's result through the job's `[[job]]` below. A job that
 # becomes required gets a case here, a `[[job]]` and a place in the
-# `compliance` job's `needs`, and it runs on the daily schedule too, because
-# that run uploads a report.
+# `needs` of the `standards` and `compliance` jobs, and it runs on the
+# daily schedule too, because that run uploads a report.
 [[suite]]
 name = "gates"
 groups = ["testing"]
 cases = ["lane", "macos"]
 
 # Each `[[job]]` names a job of .github/workflows/ci.yml and the rules and
-# cases its result judges. The `compliance` job passes GitHub's `needs` to
-# trew's compliance.yml, whose `trew results from-jobs` gives each of them
-# that result: success passes, failure fails, and a job that was cancelled,
-# skipped or abandoned leaves them not_run.
+# cases its result judges. The `standards` and `compliance` jobs pass
+# GitHub's `needs` to trew's compliance.yml, whose `trew results
+# from-jobs` gives each of them that result: success passes, failure
+# fails, and a job that was cancelled, skipped or abandoned leaves them
+# not_run.
 #
 # The `lane` job's clippy, tests and skill check judge KIT-2, KIT-4, KIT-5,
 # KIT-6, KIT-7, KIT-8, KIT-9, KIT-USE-1, KIT-USE-2, KIT-DUR-1, KIT-DUR-2,
