@@ -488,21 +488,34 @@ fn ci_job(name: &str) -> String {
     lines.join("\n")
 }
 
+/// The ruleset requires `standards / compliance`, so the `standards` job
+/// waits for the jobs that `compliance` waits for and passes their results
+/// to trew's gate: a failed, cancelled or skipped `file-size` job fails
+/// REPO-12 or leaves it unreadable, and the gate fails either way.
 #[test]
-fn the_standards_job_gates_each_pull_request_and_compliance_calls_the_same_trew_v0_9_0() {
+fn the_standards_job_gates_each_pull_request_on_the_jobs_results_and_compliance_calls_the_same_trew_v0_9_0()
+ {
     let call = "uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2";
     let standards = ci_job("standards");
+    let needs = format!("    needs: [{}, file-size]\n", GATES.join(", "));
     assert!(
-        standards.contains("    if: github.event_name == 'pull_request'"),
-        "the `standards` job runs on pull requests: {standards}"
+        standards.contains(&needs),
+        "the `standards` job runs after the cases of the gates and `file-size`: {standards}"
+    );
+    assert!(
+        standards.contains(
+            "    if: >-\n      !cancelled()\n      && github.event_name == 'pull_request'\n    \
+             permissions:\n"
+        ),
+        "the `standards` job runs on each pull request unless the run is cancelled: {standards}"
     );
     assert!(
         standards.contains(call),
         "the `standards` job calls trew's compliance.yml at v0.9.0: {standards}"
     );
     assert!(
-        standards.contains("      gate: true"),
-        "the `standards` job fails when a rule fails: {standards}"
+        standards.contains("    with:\n      needs: ${{ toJSON(needs) }}\n      gate: true"),
+        "the `standards` job passes GitHub's `needs` to trew's gate: {standards}"
     );
     let compliance = ci_job("compliance");
     assert!(
