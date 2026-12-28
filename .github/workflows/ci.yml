@@ -2,7 +2,8 @@
 # standards, copied from templates/ci.yml of crumbkit/rust-standards.
 # rust-standards.toml records the lanes in its `lanes` decision (BASE-25).
 # `compliance` uploads trew's report of standards.toml from every run on
-# main that is not a pull request.
+# main that is not a pull request. `file-size` checks REPO-12 on each pull
+# request and in each run on main.
 name: CI
 
 on:
@@ -309,40 +310,42 @@ jobs:
     with:
       gate: true
 
-  # REPO-12: crumbkit/standards' file-size.yml fails a pull request that
-  # adds a source file over 400 lines, takes one past 400, or grows one
-  # already over 400. It downloads bin/file-size from the commit that
-  # standards/repo-standards.toml names, and the pin below is that same
-  # commit, so the two move together. It compares a pull request with its
-  # base, so it runs on pull requests only, and no `[[job]]` judges it.
+  # REPO-12: crumbkit/standards' file-size.yml fails a pull request or a
+  # commit on main that adds a source file over 400 lines, takes one past
+  # 400, or grows one already over 400. It downloads bin/file-size from
+  # the commit that standards/repo-standards.toml names, and the pin below
+  # is that same commit, so the two move together. A pull request is
+  # compared with its base, and a run on main compares the newest commit
+  # with its first parent. Its `[[job]]` in standards.toml gives REPO-12
+  # its result, so it is in the `needs` of `compliance`.
   file-size:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/main'
     permissions:
       contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/standards/.github/workflows/file-size.yml@b32c7266a366e3a69cf931d0f392aa4d7ee71606
+    uses: crumbkit/standards/.github/workflows/file-size.yml@4a577b7c8d7c425816483fe03c642a2d406b474a
 
   # trew's report of standards.toml, which compliance-site's
   # `github-artifact` source reads as the artifact `compliance`. The
   # reusable workflow runs `trew validate`, then `trew results from-jobs`
-  # with the results of the `lane` and `macos` jobs, and `trew report`.
-  # `trew results from-jobs` gives each rule and suite case that a job's
-  # `[[job]]` in standards.toml names that job's result. `trew report`
+  # with the results of the `lane`, `macos` and `file-size` jobs, and `trew
+  # report`. `trew results from-jobs` gives each rule and suite case that a
+  # job's `[[job]]` in standards.toml names that job's result. `trew report`
   # judges those, and the language-version pin that
   # standards/rust-standards.toml declares, and uploads the report. The job
-  # runs whatever the lanes' results, so a failing lane shows as failing
-  # rules on the page, but not in a run that a newer push cancelled, whose
-  # report the newer run replaces. It runs in every run on main that is not
-  # a pull request or the merge queue: a push, a run started by hand on main
-  # and the daily schedule. compliance-site's fetch reads the newest
-  # finished run of ci.yml on main, so a scheduled run that uploaded nothing
-  # would make the column read no_report. Nothing waits for it. `trew
-  # report` exits with 0 whatever state the rules are in, so the job fails
-  # only when standards.toml, the index or the jobs' results are invalid.
-  # The `needs` document reaches trew only through an environment variable
-  # and standard input, so no expression is interpolated into a shell
-  # command.
+  # runs whatever those jobs' results, so a failing lane or file-size shows
+  # as failing rules on the page, but not in a run that a newer push
+  # cancelled, whose report the newer run replaces. It runs in every run on
+  # main that is not a pull request or the merge queue: a push, a run
+  # started by hand on main and the daily schedule. compliance-site's fetch
+  # reads the newest finished run of ci.yml on main, so a scheduled run that
+  # uploaded nothing would make the column read no_report. Nothing waits for
+  # it. `trew report` exits with 0 whatever state the rules are in, so the
+  # job fails only when standards.toml, the index or the jobs' results are
+  # invalid. The `needs` document reaches trew only through an environment
+  # variable and standard input, so no expression is interpolated into a
+  # shell command.
   compliance:
-    needs: [lane, macos]
+    needs: [lane, macos, file-size]
     if: >-
       !cancelled()
       && github.event_name != 'pull_request'
