@@ -2,8 +2,9 @@
 //! standard for each crumbkit crate deadband uses, that its `[[job]]` entries
 //! give each rule that the `lane` job checks that job's result, and that they
 //! give each case of the suite `gates` the result of the case's own job,
-//! which runs in every run that reports. It also holds the check of BASE-21,
-//! that no production `.rs` file is longer than 1,000 lines.
+//! which runs in every run that reports, and that they give REPO-12 the
+//! `file-size` job's result. It also holds the check of BASE-21, that no
+//! production `.rs` file is longer than 1,000 lines.
 
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
 // integration test's helper functions are not under it without this attribute.
@@ -539,11 +540,13 @@ fn repo_standards_toml_binds_repo_1_to_agents_md_and_repo_12_to_the_file_size_jo
 }
 
 /// REPO-12: the `file-size` job runs crumbkit/standards' file-size.yml on
-/// each pull request. That workflow downloads bin/file-size from the commit
-/// that standards/repo-standards.toml names, so the job pins file-size.yml
-/// at the same commit, and the index lists REPO-12.
+/// each pull request and in each run on main, and its condition also admits
+/// merge-queue runs, as file-size.yml's header asks of every caller. That
+/// workflow downloads bin/file-size from the commit that
+/// standards/repo-standards.toml names, so the job pins file-size.yml at the
+/// same commit, and the index lists REPO-12.
 #[test]
-fn the_file_size_job_runs_on_each_pull_request_at_the_index_commit() {
+fn the_file_size_job_runs_on_pull_requests_and_on_main_at_the_index_commit() {
     let index = table("standards/repo-standards.toml");
     let commit = string(&index, "commit");
     assert!(
@@ -555,8 +558,12 @@ fn the_file_size_job_runs_on_each_pull_request_at_the_index_commit() {
     );
     let file_size = ci_job("file-size");
     assert!(
-        file_size.contains("    if: github.event_name == 'pull_request'\n"),
-        "the `file-size` job runs on pull requests: {file_size}"
+        file_size.contains(
+            "    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' \
+             || github.ref == 'refs/heads/main'\n"
+        ),
+        "the `file-size` job's condition admits pull requests, merge-queue runs and runs on \
+         main: {file_size}"
     );
     assert!(
         file_size.contains(&format!(
@@ -625,7 +632,7 @@ fn judges(name: &str) -> Vec<String> {
 }
 
 #[test]
-fn standards_toml_has_a_job_for_each_case_of_the_gates_and_no_other() {
+fn standards_toml_has_a_job_for_each_case_of_the_gates_and_for_file_size_and_no_other() {
     let standards = table("standards.toml");
     assert_eq!(
         string(&standards, "schema"),
@@ -636,7 +643,7 @@ fn standards_toml_has_a_job_for_each_case_of_the_gates_and_no_other() {
         .into_iter()
         .map(|job| string(job, "name"))
         .collect();
-    assert_eq!(names, GATES);
+    assert_eq!(names, [GATES[0], GATES[1], "file-size"]);
 }
 
 #[test]
@@ -651,6 +658,14 @@ fn the_lane_job_judges_each_lane_checked_rule_and_its_own_case_of_the_gates() {
 #[test]
 fn the_macos_job_judges_only_its_own_case_of_the_gates() {
     assert_eq!(judges("macos"), vec!["gates/macos".to_owned()]);
+}
+
+#[test]
+fn the_file_size_job_judges_only_repo_12() {
+    assert_eq!(
+        judges("file-size"),
+        vec!["repo-standards/REPO-12".to_owned()]
+    );
 }
 
 /// Returns the text of the `if` of the job whose lines are `lines`: the
@@ -668,10 +683,10 @@ fn job_if(lines: &[&str]) -> String {
 }
 
 #[test]
-fn the_compliance_job_needs_each_case_of_the_gates_and_passes_trew_its_needs() {
+fn the_compliance_job_needs_each_case_of_the_gates_and_file_size_and_passes_trew_its_needs() {
     let ci = ci();
     let compliance = job_lines(&ci, "compliance");
-    let needs = format!("    needs: [{}]", GATES.join(", "));
+    let needs = format!("    needs: [{}, file-size]", GATES.join(", "));
     assert!(
         compliance.contains(&needs.as_str()),
         "no `{needs}`: {compliance:?}"

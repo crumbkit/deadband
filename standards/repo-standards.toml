@@ -9,7 +9,7 @@
 schema = "trew/index/v5"
 standard = "repo-standards"
 source = "crumbkit/standards"
-commit = "b32c7266a366e3a69cf931d0f392aa4d7ee71606"
+commit = "4a577b7c8d7c425816483fe03c642a2d406b474a"
 groups_commit = "177cb9c6615183ea607c649c181918b8943abf2e"
 
 [groups]

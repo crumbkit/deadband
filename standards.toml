@@ -30,9 +30,10 @@ file = "crumbkit-standards.toml"
 index = "standards/crumbkit.toml"
 
 # crumbkit/standards' repo-standards, whose REPO-1 holds each AGENTS.md to
-# at most 200 words and whose REPO-12 fails a pull request that grows a
-# source file past 400 lines. standards/repo-standards.toml is its index, which
-# trew's scripts/write-index writes from crumbkit/standards' commit.
+# at most 200 words and whose REPO-12 fails a pull request or a commit on
+# main that grows a source file past 400 lines.
+# standards/repo-standards.toml is its index, which trew's
+# scripts/write-index writes from crumbkit/standards' commit.
 [[adopt]]
 file = "repo-standards.toml"
 index = "standards/repo-standards.toml"
@@ -89,6 +90,13 @@ judges = [
 [[job]]
 name = "macos"
 judges = ["gates/macos"]
+
+# The `file-size` job gives REPO-12 its result. It runs on each pull request
+# and in each run on main, where it compares the newest commit with its
+# first parent.
+[[job]]
+name = "file-size"
+judges = ["repo-standards/REPO-12"]
 
 # No lane checks KIT-1 and KIT-3 in full, so each has a review here: the
 # review of the pull request that adopted crumbkit 0.6.5's standard checked
