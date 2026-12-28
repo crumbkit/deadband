@@ -540,7 +540,8 @@ fn repo_standards_toml_binds_repo_1_to_agents_md_and_repo_12_to_the_file_size_jo
 }
 
 /// REPO-12: the `file-size` job runs crumbkit/standards' file-size.yml on
-/// each pull request, in the merge queue and in each run on main. That
+/// each pull request and in each run on main, and its condition also admits
+/// merge-queue runs, as file-size.yml's header asks of every caller. That
 /// workflow downloads bin/file-size from the commit that
 /// standards/repo-standards.toml names, so the job pins file-size.yml at the
 /// same commit, and the index lists REPO-12.
@@ -561,7 +562,8 @@ fn the_file_size_job_runs_on_pull_requests_and_on_main_at_the_index_commit() {
             "    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' \
              || github.ref == 'refs/heads/main'\n"
         ),
-        "the `file-size` job runs on pull requests, in the merge queue and on main: {file_size}"
+        "the `file-size` job's condition admits pull requests, merge-queue runs and runs on \
+         main: {file_size}"
     );
     assert!(
         file_size.contains(&format!(
