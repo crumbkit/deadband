@@ -246,7 +246,7 @@ impl JobLine {
             clippy::cast_precision_loss,
             reason = "the count of one-second readings stays far below 2^52"
         )]
-        let load_mean = (tally.samples > 0).then(|| tally.load_sum / tally.samples as f64);
+        let load_mean = (tally.samples > 0).then_some(tally.load_sum / tally.samples as f64);
         Self {
             v: VERSION,
             queued_at_ms: arrival.at_ms,
