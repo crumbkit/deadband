@@ -236,7 +236,8 @@ fn main_checkout(root: &Path) -> Option<String> {
 pub struct Arrival {
     /// When the job asked, in Unix milliseconds.
     pub at_ms: u64,
-    /// Whether a new daemon took over the job while it ran.
+    /// Whether the daemon counted the job without granting it: a new daemon
+    /// took it over, or `deadband run --now` started it.
     pub seated: bool,
     /// The job's kind.
     pub kind: String,

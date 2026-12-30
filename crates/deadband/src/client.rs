@@ -21,6 +21,7 @@ use crate::protocol::{Jobs, Reply, Request, Timeline, read_line, write_line};
 mod ask;
 mod lease;
 mod peer;
+mod seat;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,7 @@ use self::ask::{Waits, ask_checked, ask_reasking};
 pub use self::ask::{ask, ask_noticed};
 pub use self::lease::{Lease, Notices};
 pub(crate) use self::peer::peer_uid;
+pub(crate) use self::seat::start;
 
 /// Reads the uid of the user who owns the process on the other end of a
 /// connection. The client replaces it in tests, which cannot start a daemon

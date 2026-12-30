@@ -110,13 +110,17 @@ impl Failure for NotStarted {
     }
 }
 
+/// The end of the line that says why a job waits.
+const SKIP: &str = "; stop it with Ctrl-C and run it again with --now before `--` to skip the wait";
+
 /// Runs `deadband run`: asks the daemon to admit the job, runs it with its
 /// threads in the parallelism variables, tells the daemon it ended, and
 /// returns its exit code. A normal-lane job runs at nice 5.
 ///
 /// When the daemon cannot be asked, the job starts at once and the log
-/// says why in one line. A job inside a granted job, or one that asks to
-/// bypass, starts at once without asking.
+/// says why in one line. With `--now` the job starts at once too, and the
+/// daemon is told that it runs. A job inside a granted job, or one that asks
+/// to bypass, starts at once without asking.
 pub(super) fn run<O: Write, W: Write, P>(
     sink: &mut Sink<O, W>,
     output: &mut Run,
@@ -155,7 +159,11 @@ pub(super) fn run<O: Write, W: Write, P>(
         notices: Some(&notices),
     };
     let mut notify = |line: &str| note(&machine.log, format_args!("{line}"));
-    let admitted = admission::admit(&asked, &mut notify);
+    let admitted = if args.now {
+        admission::start_now(&asked, &mut notify)
+    } else {
+        admission::admit_saying(&asked, SKIP, &mut notify)
+    };
     admitted.lower_priority(&mut notify);
     let ended = job::run(&line, admitted.variables());
     match &ended {

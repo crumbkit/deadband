@@ -553,8 +553,61 @@ fn run_says_in_one_line_why_its_job_waits() {
     });
     assert_eq!(
         test.log(),
-        "deadband: the job waits because the daemon already runs 1 job, its most at once, and no other job waits ahead of it\n"
+        "deadband: the job waits because the daemon already runs 1 job, its most at once, and no other job waits ahead of it; stop it with Ctrl-C and run it again with --now before `--` to skip the wait\n"
     );
+}
+
+/// Writes the file that a job waits for when it is dropped, also by a panic.
+struct Release<'a>(&'a std::path::Path);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        // A panic here during another one would abort the tests. A job whose
+        // file is missing shows as a test that does not end.
+        let _ = std::fs::write(self.0, "");
+    }
+}
+
+#[test]
+fn run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_it() {
+    let test = Test::new(Fixed);
+    test.start_daemon(1);
+    let (_busy, reply) = ask(&test.machine.socket, "busy");
+    assert_eq!(
+        reply,
+        Reply::Granted {
+            threads: Threads::new(4)
+        }
+    );
+    let config = Config::with("");
+    let go = config.0.join("go");
+    let script = format!(
+        "test \"$DEADBAND_HELD\" = 1 && until [ -e '{}' ]; do sleep 0.05; done",
+        go.display()
+    );
+    let args = [
+        "run", "--now", "--label", "urgent", "--", "sh", "-c", &script,
+    ];
+    thread::scope(|scope| {
+        let job = scope.spawn(|| test.run(&args));
+        // The scope waits for the job, so a failed assertion must end it too.
+        let release = Release(&go);
+        // The place stays held, so the job is counted only because it never
+        // waited for it.
+        let jobs = loop {
+            let jobs = crate::client::jobs(&test.machine.socket, REPLY_WITHIN).expect("the jobs");
+            assert!(jobs.waiting.is_empty(), "{jobs:?}");
+            assert!(!job.is_finished(), "the job ended early: {}", test.log());
+            if jobs.running.len() == 2 {
+                break jobs;
+            }
+        };
+        drop(release);
+        let (code, _, err) = job.join().expect("the run ends");
+        assert_eq!(code, 0, "{err}");
+        assert!(format!("{jobs:?}").contains("urgent"), "{jobs:?}");
+    });
+    assert_eq!(test.log(), "");
 }
 
 /// Runs `sh -c script` through a daemon and returns its row on the timeline.

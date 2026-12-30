@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use super::{Admitted, Asked, Notices, admit};
+use super::{Admitted, Asked, Notices, admit, start_now};
 use crate::admit::{Lane, Threads};
 use crate::environment::{Environment, HELD};
 use crate::probe::ChildUsage;
@@ -403,6 +403,88 @@ fn admit_with_bypass_asks_nothing() {
     });
 }
 
+/// Starts a job now on `socket` with `command` as its command text, and
+/// returns it with the lines that it reported.
+fn started_now(socket: &Path, command: &str) -> (Admitted, Vec<String>) {
+    let environment = Environment::default();
+    let asked = Asked {
+        socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command,
+        workspace: None,
+        lane: None,
+        notices: None,
+    };
+    let mut lines = Vec::new();
+    let admitted = start_now(&asked, &mut |line: &str| lines.push(line.to_owned()));
+    (admitted, lines)
+}
+
+#[test]
+fn start_now_tells_a_daemon_that_never_answers_that_the_job_runs_and_asks_nothing() {
+    let (socket, received) = scripted(Vec::new());
+    let (result, lines) = started_now(&socket, "make all");
+    assert!(lines.is_empty(), "{lines:?}");
+    // The default of 8 cores is 2 jobs with 4 threads each.
+    let told = received.recv_timeout(WAIT).expect("a request");
+    let Request::Seat { job, threads, ran } = told else {
+        panic!("start_now sent {told:?}");
+    };
+    assert_eq!(job.label, Label::new("build"));
+    assert_eq!(threads, Threads::new(4));
+    assert_eq!(ran.as_millis(), 0);
+    assert!(result.variables().contains(&(HELD, "1".to_owned())));
+    assert!(
+        result
+            .variables()
+            .contains(&("CARGO_BUILD_JOBS", "4".to_owned()))
+    );
+
+    result.end(Some(3));
+    let ended = received.recv_timeout(WAIT).expect("the end");
+    assert!(
+        matches!(
+            ended,
+            Request::Done {
+                exit_code: Some(3),
+                ..
+            }
+        ),
+        "{ended:?}"
+    );
+}
+
+#[test]
+fn start_now_without_a_daemon_starts_the_job_and_says_that_no_daemon_counts_it() {
+    let socket = socket_path();
+    let (result, lines) = started_now(&socket, "make all");
+    let [line] = lines.as_slice() else {
+        panic!("{lines:?}");
+    };
+    assert!(
+        line.starts_with("the daemon is not running")
+            && line.ends_with(", so no daemon counts the job"),
+        "{line}"
+    );
+    assert!(result.variables().contains(&(HELD, "1".to_owned())));
+}
+
+#[test]
+fn start_now_sends_the_daemon_a_long_command_cut_on_a_character_boundary() {
+    let (socket, received) = scripted(Vec::new());
+    let (result, _) = started_now(&socket, &format!("a{}", "é".repeat(100_000)));
+    let told = received.recv_timeout(WAIT).expect("a request");
+    let Request::Seat { job, .. } = told else {
+        panic!("start_now sent {told:?}");
+    };
+    // The command starts with one byte and goes on in characters of two.
+    assert_eq!(job.command.len() % 2, 1);
+    assert!((4096..8192).contains(&job.command.len()));
+    drop(result);
+}
+
 #[test]
 fn admit_takes_the_fast_lane_when_the_priority_file_matches_the_label() {
     let config = Config::new().with_words("build\n");
@@ -441,7 +523,7 @@ fn admit_with_an_unreadable_priority_file_says_why_and_waits_in_the_normal_lane(
         lines.first().map(String::as_str),
         Some(
             format!(
-                "deadband could not read {}: {error}, so the job waits in the normal lane",
+                "deadband could not read {}: {error}, so the job takes the normal lane",
                 config.priority().display()
             )
             .as_str()

@@ -12,8 +12,10 @@ Start every build, test suite and other heavy job as
 `deadband run --label <label> -- <command>`. The label names the job in
 `deadband status`, which also shows the load and the free disk space.
 
-When deadband holds a job, wait for it, or push and let CI test. Never bypass
-the hold.
+When deadband holds a job, wait for it, or push and let CI test.
+`deadband run --now` starts the job at once, without waiting for deadband. Keep
+to the queue, and use `--now` only when a person asks for it. Never set
+`DEADBAND_BYPASS`.
 
 When `deadband status` says the daemon is not installed or not loaded, run
 `deadband service install`.

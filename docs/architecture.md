@@ -39,7 +39,7 @@ status.
 | --- | --- |
 | probe | Reads CPU load, memory pressure, swap and disk space from macOS every second, and the CPU time and disk bytes of a job's process tree, behind a trait so a Linux probe can be added later. It also reads what the kernel reports of a job's waited-for children. |
 | admit | Decides whether a waiting job starts now and how many threads it gets, and holds the queue with its fast and normal lanes. The rule holds a job on the job count or the lane's places even when the probe fails, and on critically low disk even when nothing runs. Past those checks it admits a job when nothing runs or the probe fails, and otherwise holds it on memory pressure or the load. |
-| admission | One public call, `admit`, that does what `deadband run` does before it starts a job: it chooses the lane, asks the daemon, waits, and returns the job's lease and variables. It writes no log, so a program that embeds deadband passes a callback. |
+| admission | Two public calls that do what `deadband run` does before it starts a job. `admit` chooses the lane, asks the daemon, waits, and returns the job's lease and variables. `start_now`, which `--now` uses, tells the daemon that the job runs and does not wait. It writes no log, so a program that embeds deadband passes a callback. |
 | daemon | Listens on the socket, samples the probe once a second, and grants waiting jobs as admit allows. It remembers the last 64 jobs that ended, in memory only, for the timeline request. Its watch thread reads the process tree of each job that `deadband run` started. The daemon hands a line about each job that ends to history. |
 | stuck | The pure rule that says when a watched job counts as stuck, the lines that report it, and the `stuck_after`, `stuck_ignore` and `on_stuck` config keys. |
 | history | The record types, the rule that turns a command line into a kind, and one writer thread that appends each line to a private file. Nothing in deadband reads the file. |
@@ -297,12 +297,13 @@ that embeds deadband.
 
 | State | Meaning | Enters when | Leaves when |
 | --- | --- | --- | --- |
+| Told | `deadband run --now` sends `Seat` with an age of zero, and waits for no answer | The client connects to the socket | The line is sent, which goes to Running; no daemon on the socket, a connection that fails or a line not taken within 2 seconds goes to Open |
 | Asked | The client sends `Ask` with `beats` set, and the daemon has 2 seconds in all to take the line and send its whole first answer | The client connects to the socket | `Granted` goes to Running; `Queued` goes to Waiting; no daemon on the socket, a connection that fails, a line not taken or an answer not read within the 2 seconds, a closed connection or an unreadable answer goes to Open |
 | Waiting | The daemon holds the job in its queue. When its `Queued` reply promised beats, the watchdog sends `Beat` every five sampling intervals (5 seconds), and the client waits for at most 16 seconds between two lines; otherwise it waits with no deadline | The daemon replies `Queued` | `Granted` goes to Running; a beat stays in Waiting and clears the first loss; 16 seconds with no line goes to Open; a closed connection goes to Asking again |
 | Asking again | The client asks again every 100 ms, so a restarted daemon queues or grants it | The connection of a queued job closes | A daemon grants the job, which goes to Running, or queues it, which goes to Waiting; 5 seconds after the first loss that no beat has cleared, with no grant, the job goes to Open |
-| Running | The job runs and the daemon counts its place; the lease's watcher thread reads the connection | The daemon grants the job | The job ends and the client sends `Done`, which goes to Ended; the connection closes while the client lives, which goes to Reseating |
+| Running | The job runs and the daemon counts its place; the lease's watcher thread reads the connection | The daemon grants the job, or reads the `Seat` of `deadband run --now` | The job ends and the client sends `Done`, which goes to Ended; the connection closes while the client lives, which goes to Reseating |
 | Reseating | The lease has lost its daemon and tries to connect and send `Seat` every 100 ms | The daemon stops or closes the connection while the job runs | A daemon accepts the seat and counts the job at once, which goes to Running; the job ends first, and no daemon is told |
-| Open | The job starts at once without a lease, and `deadband run` says why in one line | The daemon could not be asked or did not keep the job, or `DEADBAND_HELD` or `DEADBAND_BYPASS` is set, in which case nothing is asked and nothing is said | The job starts, which goes to Uncounted |
+| Open | The job starts at once without a lease, and `deadband run` says why in one line | The daemon could not be asked or told, or did not keep the job, or `DEADBAND_HELD` or `DEADBAND_BYPASS` is set, in which case nothing is asked and nothing is said | The job starts, which goes to Uncounted |
 | Uncounted | The job runs and no daemon counts it, for the rest of its run, because it holds no lease to seat | Open | The job ends |
 | Ended | The daemon records the exit code or signal and frees the place | The client sends `Done` | — |
 | Lost | The daemon records the end as lost and frees the place | The connection closes, or sends an unreadable line, without `Done` | — |
@@ -344,6 +345,11 @@ in `src/client/tests.rs`;
 `a_daemon_beats_to_a_waiting_client_that_asked_for_beats_and_to_no_other` in
 `src/daemon/tests/reply.rs`; `admit_without_a_daemon_starts_the_job_with_capped_threads_and_says_why`
 and `admit_with_bypass_asks_nothing` in `src/admission/tests.rs`;
+`start_now_tells_a_daemon_that_never_answers_that_the_job_runs_and_asks_nothing`
+and `start_now_without_a_daemon_starts_the_job_and_says_that_no_daemon_counts_it`
+in `src/admission/tests.rs`;
+`run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_it`
+in `src/cli/tests.rs`;
 `a_job_that_runs_when_its_daemon_is_killed_counts_on_the_next_daemon` and
 `a_run_inside_the_job_that_holds_the_only_place_runs_at_once` in
 `tests/run.rs`; and `a_running_job_whose_client_is_killed_is_lost` and
