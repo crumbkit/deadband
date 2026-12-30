@@ -14,6 +14,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the free disk is. The daemon still counts the job, so `deadband status`
   shows it and waiting jobs see its load. `admission::start_now` does the same
   for a program that embeds deadband.
+- deadband's agent skill covers `--now`. `deadband skills install` updates the
+  installed copies.
 
 ### Changed
 
@@ -22,7 +24,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - deadband builds with crumbkit 0.9.5. Lists print at most 20 rows of text
   unless you type `--limit` or `--all`, and a line after the rows names the
   command for the rest.
-- `self usage --json` prints at most 25 rows unless you type `--all`.
+- `self usage` takes `--limit` and `--all`, and `self usage --json` prints at
+  most 25 rows unless you type `--all`.
+- `schemas list` prints one id on each line, and `--long` prints the table.
+- `commands list` prints one row for each group of commands, and `--all`
+  prints every command.
 - `schemas list` and `commands list` end at their last row or count line,
   without the `Next:` step or the exit-codes note, unless you type `--all`,
   `--long`, `--fields` or `--limit`.
