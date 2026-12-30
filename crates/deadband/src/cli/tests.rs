@@ -553,8 +553,19 @@ fn run_says_in_one_line_why_its_job_waits() {
     });
     assert_eq!(
         test.log(),
-        "deadband: the job waits because the daemon already runs 1 job, its most at once, and no other job waits ahead of it; stop it with Ctrl-C and run it again with --now to skip the wait\n"
+        "deadband: the job waits because the daemon already runs 1 job, its most at once, and no other job waits ahead of it; stop it with Ctrl-C and run it again with --now before `--` to skip the wait\n"
     );
+}
+
+/// Writes the file that a job waits for when it is dropped, also by a panic.
+struct Release<'a>(&'a std::path::Path);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        // A panic here during another one would abort the tests. A job whose
+        // file is missing shows as a test that does not end.
+        let _ = std::fs::write(self.0, "");
+    }
 }
 
 #[test]
@@ -579,6 +590,8 @@ fn run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_
     ];
     thread::scope(|scope| {
         let job = scope.spawn(|| test.run(&args));
+        // The scope waits for the job, so a failed assertion must end it too.
+        let release = Release(&go);
         // The place stays held, so the job is counted only because it never
         // waited for it.
         let jobs = loop {
@@ -589,7 +602,7 @@ fn run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_
                 break jobs;
             }
         };
-        std::fs::write(&go, "").expect("the file writes");
+        drop(release);
         let (code, _, err) = job.join().expect("the run ends");
         assert_eq!(code, 0, "{err}");
         assert!(format!("{jobs:?}").contains("urgent"), "{jobs:?}");

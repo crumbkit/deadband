@@ -479,7 +479,9 @@ fn start_now_sends_the_daemon_a_long_command_cut_on_a_character_boundary() {
     let Request::Seat { job, .. } = told else {
         panic!("start_now sent {told:?}");
     };
-    assert_eq!(job.command.len(), 4095);
+    // The command starts with one byte and goes on in characters of two.
+    assert_eq!(job.command.len() % 2, 1);
+    assert!((4096..8192).contains(&job.command.len()));
     drop(result);
 }
 

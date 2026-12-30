@@ -111,7 +111,7 @@ impl Failure for NotStarted {
 }
 
 /// The end of the line that says why a job waits.
-const SKIP: &str = "; stop it with Ctrl-C and run it again with --now to skip the wait";
+const SKIP: &str = "; stop it with Ctrl-C and run it again with --now before `--` to skip the wait";
 
 /// Runs `deadband run`: asks the daemon to admit the job, runs it with its
 /// threads in the parallelism variables, tells the daemon it ended, and

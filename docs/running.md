@@ -66,7 +66,8 @@ deadband run --now -- cargo nextest run
 
 The line that `deadband run` prints while a job waits names the flag. The
 daemon counts the job as running, even past `--max-jobs`, so `deadband status`
-shows it and the jobs that wait see its place and its threads. The job gets the
+shows it and the jobs that wait see its place and its threads. The daemon counts
+at most the threads that it would grant one job in that lane. The job gets the
 [threads](#threads) of a job that starts without the daemon, runs in its lane's
 priority, and gets `DEADBAND_HELD=1`, so a `deadband run` inside it does not
 wait either. When no daemon can be told, the job starts all the same and
