@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-30
+
 ### Changed
 
 - deadband builds with crumbkit 0.10.0. At a terminal, a failure's `error:`
