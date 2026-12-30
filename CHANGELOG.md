@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- deadband builds with crumbkit 0.10.0. At a terminal, a failure's `error:`
+  label is bold red, its `code:` line is dim, and the commands that a failure
+  or a `Next:` step names are bold. Text through a pipe and `--json` are the
+  same as before.
+
 ## [0.7.0] - 2026-12-30
 
 ### Added
