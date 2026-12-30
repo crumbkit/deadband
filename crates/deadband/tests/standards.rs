@@ -525,13 +525,13 @@ fn the_standards_job_gates_each_pull_request_on_the_jobs_results_and_compliance_
 }
 
 #[test]
-fn repo_standards_toml_binds_repo_1_to_agents_md_and_repo_12_to_the_file_size_job_with_no_exception()
+fn repo_standards_toml_binds_repo_1_to_agents_md_repo_12_to_the_file_size_job_and_both_secrets_rules_to_secrets_toml()
  {
     let map = table("repo-standards.toml");
     assert_eq!(string(&map, "schema"), "repo-standards/adoption/v1");
     let bindings = tables(&map, "binding");
-    let [repo_1, repo_12] = bindings.as_slice() else {
-        panic!("repo-standards.toml binds two rules: {bindings:?}");
+    let [repo_1, repo_12, repo_10, repo_11] = bindings.as_slice() else {
+        panic!("repo-standards.toml binds four rules: {bindings:?}");
     };
     assert_eq!(string(repo_1, "rule"), "REPO-1");
     assert_eq!(
@@ -546,9 +546,22 @@ fn repo_standards_toml_binds_repo_1_to_agents_md_and_repo_12_to_the_file_size_jo
             "every source file".to_owned(),
         ])
     );
+    // No workflow here reads a stored secret, so secrets.toml is absent and
+    // both secrets rules pass; the first secret that a workflow reads needs
+    // its record there.
+    assert_eq!(string(repo_10, "rule"), "REPO-10");
+    assert!(
+        strings(repo_10, "owners").contains("secrets.toml"),
+        "REPO-10 is owned by secrets.toml: {repo_10:?}"
+    );
+    assert_eq!(string(repo_11, "rule"), "REPO-11");
+    assert_eq!(
+        strings(repo_11, "owners"),
+        BTreeSet::from(["secrets.toml".to_owned()])
+    );
     assert!(
         tables(&map, "exception").is_empty(),
-        "REPO-1 and REPO-12 hold every file to their limits"
+        "no binding of repo-standards.toml has an exception"
     );
 }
 
