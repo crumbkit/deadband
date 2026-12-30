@@ -10,7 +10,7 @@
 //! running until that line arrives or the connection closes. When that
 //! connection closes while the job runs, `run` connects again every 100 ms
 //! and sends [`Request::Seat`], and the daemon that reads it counts the job
-//! as running without a reply. A daemon that does not know the line closes
+//! as running without a reply. `run --now` sends it first, in place of `Ask`. A daemon that does not know the line closes
 //! the connection, and `run` tries again. `status` sends
 //! [`Request::Status`] and reads [`Reply::Jobs`]. `top` sends
 //! [`Request::Timeline`] once a second and reads [`Reply::Timeline`]. While
@@ -195,8 +195,9 @@ pub enum Request {
     },
     /// Asks for the jobs that `deadband top` draws.
     Timeline,
-    /// Says that a job the previous daemon granted still runs, as the first
-    /// line of a new connection. It has no reply. The connection then
+    /// Says that a job runs that this daemon did not grant, as the first
+    /// line of a new connection: a job that the previous daemon granted, or
+    /// one that `deadband run --now` starts. It has no reply. The connection then
     /// behaves as a granted job's.
     Seat {
         /// The job as its client described it.

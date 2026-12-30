@@ -19,6 +19,9 @@ Options:
           - fast:   Priority work
           - normal: Every other job
 
+      --now
+          Start the job at once, without waiting for the load, the queue or the free disk. The daemon still counts the job as running
+
       --json
           Print the result as a JSON document. The default prints text.
 
@@ -31,6 +34,9 @@ Options:
 Examples:
   deadband run --label tests -- cargo test
           Run cargo test once the daemon admits it
+
+  deadband run --now -- cargo test
+          Run cargo test at once, without the wait
 
 Effects: additive, not idempotent, open-world.
 Writes: applies all items or none.

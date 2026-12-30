@@ -17,6 +17,9 @@
 //! (`std::process::id()`). A program that holds the lease for a child
 //! process reports its own pid, not the child's.
 //!
+//! [`start_now`] starts the job without the wait and tells the daemon that
+//! it runs.
+//!
 //! `admit` writes nothing to a log or to standard error. Each line it has
 //! to report goes to the `notify` callback, and the caller chooses where
 //! the line goes.
@@ -26,7 +29,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::ExitStatus;
 
-use crate::admit::{Hold, Lane, Limits};
+use crate::admit::{Hold, Lane, Limits, Threads};
 pub use crate::client::Notices;
 use crate::client::{self, ANSWER_WITHIN, Admission, Lease};
 use crate::daemon;
@@ -98,7 +101,8 @@ impl Admitted {
 
     /// Returns the variables to start the job with: the threads in each
     /// parallelism variable that the caller did not set, and
-    /// `DEADBAND_HELD` when the daemon granted the job. The list is empty
+    /// `DEADBAND_HELD` when the daemon granted the job or [`start_now`]
+    /// started it. The list is empty
     /// when `admit` asked nothing.
     #[must_use]
     pub fn variables(&self) -> &[(&'static str, String)] {
@@ -151,16 +155,17 @@ impl Admitted {
     }
 }
 
-/// Returns the line that says why a job waits behind `ahead` jobs.
-fn waits(ahead: usize, held: Option<Hold>) -> String {
+/// Returns the line that says why a job waits behind `ahead` jobs, with
+/// `skip`, which says how to skip the wait, at its end.
+fn waits(ahead: usize, held: Option<Hold>, skip: &str) -> String {
     let why = held.map_or_else(
         || "for headroom".to_owned(),
         |hold| format!("because {hold}"),
     );
     match ahead {
-        0 => format!("the job waits {why}, and no other job waits ahead of it"),
-        1 => format!("the job waits {why}, and 1 job waits ahead of it"),
-        n => format!("the job waits {why}, and {n} jobs wait ahead of it"),
+        0 => format!("the job waits {why}, and no other job waits ahead of it{skip}"),
+        1 => format!("the job waits {why}, and 1 job waits ahead of it{skip}"),
+        n => format!("the job waits {why}, and {n} jobs wait ahead of it{skip}"),
     }
 }
 
@@ -180,7 +185,7 @@ fn lane_of(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Lane {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Lane::Normal,
         Err(error) => {
             notify(&format!(
-                "deadband could not read {}: {error}, so the job waits in the normal lane",
+                "deadband could not read {}: {error}, so the job takes the normal lane",
                 file.display()
             ));
             return Lane::Normal;
@@ -206,28 +211,22 @@ fn lane_of(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Lane {
 /// bypass admission, starts at once: `admit` asks nothing, reports nothing
 /// and returns no lease, lane or variables.
 pub fn admit(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
-    let environment = asked.environment;
-    if environment.held || environment.bypass {
-        return Admitted {
-            lease: None,
-            lane: None,
-            variables: Vec::new(),
-        };
+    admit_saying(asked, "", notify)
+}
+
+/// Admits a job as [`admit`] does, and ends the line that says why the job
+/// waits with `skip`, which says how a person skips the wait.
+pub(crate) fn admit_saying(
+    asked: &Asked<'_>,
+    skip: &str,
+    notify: &mut impl FnMut(&str),
+) -> Admitted {
+    if asks_nothing(asked.environment) {
+        return UNASKED;
     }
     let lane = lane_of(asked, notify);
-    let job = Job {
-        label: Label::new(asked.label),
-        pid: std::process::id(),
-        command: asked.command.to_owned(),
-        lane,
-        watched: asked.notices.is_some(),
-        cwd: environment.cwd.as_deref().map(job_cwd),
-        workspace: asked.workspace.map(Label::new),
-        short: None,
-        id: None,
-        beats: true,
-    };
-    let queued = |ahead: usize, held: Option<Hold>| notify(&waits(ahead, held));
+    let job = job(asked, lane);
+    let queued = |ahead: usize, held: Option<Hold>| notify(&waits(ahead, held, skip));
     let lease = match client::ask_noticed(asked.socket, &job, ANSWER_WITHIN, queued, asked.notices)
     {
         Admission::Granted(lease) => Some(lease),
@@ -236,20 +235,85 @@ pub fn admit(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
             None
         }
     };
+    let environment = asked.environment;
     let variables = match &lease {
         Some(lease) => environment.job_variables(lease.threads().get(), true),
-        None => {
-            let fallback = Limits {
-                max_jobs: daemon::default_max_jobs(asked.cores),
-                cores: asked.cores,
-                reserve_lanes: false,
-            };
-            environment.job_variables(fallback.parallelism(lane).get(), false)
-        }
+        None => environment.job_variables(default_threads(asked, lane).get(), false),
     };
     Admitted {
         lease,
         lane: Some(lane),
         variables,
+    }
+}
+
+/// Starts the job `asked` describes at once, whatever the load, the queue or
+/// the free disk is, and tells the daemon that it runs.
+///
+/// The daemon counts the job as running, past its most jobs if need be, so
+/// the jobs that wait see its place and its threads. The job gets the threads
+/// of a job that starts without a grant, and `DEADBAND_HELD`, so a
+/// `deadband run` inside it does not wait either. When the daemon cannot be
+/// told, the job starts all the same and `notify` receives why in one line.
+/// A job inside a granted job, or one that asks to bypass admission, starts
+/// as [`admit`] starts it.
+pub fn start_now(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
+    if asks_nothing(asked.environment) {
+        return UNASKED;
+    }
+    let lane = lane_of(asked, notify);
+    let threads = default_threads(asked, lane);
+    let lease = match client::start(asked.socket, job(asked, lane), threads, asked.notices) {
+        Ok(lease) => Some(lease),
+        Err(untold) => {
+            notify(&format!("{untold}, so no daemon counts the job"));
+            None
+        }
+    };
+    Admitted {
+        lease,
+        lane: Some(lane),
+        variables: asked.environment.job_variables(threads.get(), true),
+    }
+}
+
+/// The job that starts at once and that the daemon hears nothing of.
+const UNASKED: Admitted = Admitted {
+    lease: None,
+    lane: None,
+    variables: Vec::new(),
+};
+
+/// Reports whether a job in `environment` starts without the daemon: it runs
+/// inside a granted job, or its caller bypasses admission.
+const fn asks_nothing(environment: &Environment) -> bool {
+    environment.held || environment.bypass
+}
+
+/// Returns the threads of a job that starts without a grant: its share of
+/// the cores under the default most jobs.
+fn default_threads(asked: &Asked<'_>, lane: Lane) -> Threads {
+    let limits = Limits {
+        max_jobs: daemon::default_max_jobs(asked.cores),
+        cores: asked.cores,
+        reserve_lanes: false,
+    };
+    limits.parallelism(lane)
+}
+
+/// Returns the job that `asked` describes in `lane`, as the daemon hears of
+/// it.
+fn job(asked: &Asked<'_>, lane: Lane) -> Job {
+    Job {
+        label: Label::new(asked.label),
+        pid: std::process::id(),
+        command: asked.command.to_owned(),
+        lane,
+        watched: asked.notices.is_some(),
+        cwd: asked.environment.cwd.as_deref().map(job_cwd),
+        workspace: asked.workspace.map(Label::new),
+        short: None,
+        id: None,
+        beats: true,
     }
 }

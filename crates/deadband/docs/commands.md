@@ -62,6 +62,7 @@ Wait until the daemon admits a job, then run it.
 
 - `--label <LABEL>`: The label that `deadband status` shows for the job. The default is the program's name
 - `--lane <LANE>`: The lane the job waits in. Waiting fast jobs start first and get one more thread, and normal jobs run at nice 5. The default is the fast lane when the priority file matches the job, and the normal lane otherwise. One of `fast`, `normal`.
+- `--now`: Start the job at once, without waiting for the load, the queue or the free disk. The daemon still counts the job as running
 - `<COMMAND>`: The command to run, after `--`. Required. Takes more than one value.
 
 ### Examples
@@ -70,6 +71,12 @@ Run cargo test once the daemon admits it.
 
 ```sh
 deadband run --label tests -- cargo test
+```
+
+Run cargo test at once, without the wait.
+
+```sh
+deadband run --now -- cargo test
 ```
 
 Effects: additive, not idempotent, open-world.

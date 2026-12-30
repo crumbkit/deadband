@@ -57,6 +57,22 @@ shell reports it. When the program is not found, `deadband run` exits with
 127, and when the program is found but cannot start, it exits with 126, as
 `env` and `timeout` do.
 
+`--now` starts the job at once, whatever the load, the queue or the free disk
+is:
+
+```sh
+deadband run --now -- cargo nextest run
+```
+
+The line that `deadband run` prints while a job waits names the flag. The
+daemon counts the job as running, even past `--max-jobs`, so `deadband status`
+shows it and the jobs that wait see its place and its threads. The job gets the
+[threads](#threads) of a job that starts without the daemon, runs in its lane's
+priority, and gets `DEADBAND_HELD=1`, so a `deadband run` inside it does not
+wait either. When no daemon can be told, the job starts all the same and
+`deadband run` says in one line that no daemon counts it. A coding agent keeps
+to the queue, and uses `--now` only when a person asks for it.
+
 When `deadband run` receives a SIGTERM, SIGINT, SIGHUP, SIGQUIT, SIGUSR1 or
 SIGUSR2, it passes the same signal on to the job unchanged, keeps waiting,
 and exits with the job's status, so a `kill` of `deadband run` ends the job
@@ -292,7 +308,7 @@ A job line has these fields:
 | Field | Meaning |
 | --- | --- |
 | `queued_at_ms`, `started_at_ms`, `ended_at_ms` | Wall-clock times in Unix milliseconds. `started_at_ms` is null for a job that left before it ran. |
-| `seated` | True when a new daemon took over the running job, so its wait is unknown. Such a job counts as starting when it asked, and its `load_at_start` and `warm` are null. |
+| `seated` | True when the daemon counted the job without granting it, because a new daemon took over the running job, so its wait is unknown, or because `deadband run --now` started it. Such a job counts as starting when it asked, and its `load_at_start` and `warm` are null. |
 | `label` | The label, at most 64 bytes. |
 | `kind` | The program's file name, such as `deploy.sh` for `./deploy.sh hunterpass`. When the config's `kind_tools` lists that name, the kind also keeps up to two plain lowercase subcommand words, such as `cargo nextest run`, and stops at the first word that starts with `-`. A leading `env` and the `NAME=value` words after it are skipped. The program's file name may hold digits and dots, such as `wait-for-stack.sh`. |
 | `options` | The names of up to 32 options, without any value: each `--name` form and each exact `-x` form. |
@@ -374,7 +390,8 @@ file ends the reservation within a second.
 
 ## Jobs inside jobs
 
-`deadband run` sets `DEADBAND_HELD=1` for a job the daemon granted. A
+`deadband run` sets `DEADBAND_HELD=1` for a job the daemon granted and for a job
+that `--now` starts. A
 `deadband run` that finds `DEADBAND_HELD` set runs its job at once without
 asking the daemon, because the job that started it already holds a place.
 Without this, a build that runs its tests through `deadband run` would wait
@@ -384,7 +401,8 @@ for a place that it holds itself.
 set to a value that is neither empty nor `0`.
 
 `DEADBAND_BYPASS=1` makes `deadband run` run its job at once without asking
-the daemon and without setting its threads or its priority.
+the daemon and without setting its threads or its priority. The daemon does not
+count that job, so prefer `--now` for a single job.
 
 ## When the daemon cannot be asked
 
@@ -664,6 +682,9 @@ A short-lived process that exists to run one job may also call
 `deadband run` does. In the normal lane it lowers the calling process to
 nice 5 for the rest of its life, and leaves a process that already runs at a
 higher nice value where it is, so a long-lived program does not call it.
+
+`deadband::admission::start_now` takes the same `Asked` and starts the job
+without the wait, as `deadband run --now` does.
 
 `admit` waits until the daemon admits the job. The daemon has 2 seconds to
 take the request and send its whole first answer, and otherwise the job

@@ -186,7 +186,8 @@ pub struct JobLine {
     pub started_at_ms: Option<u64>,
     /// When the job left the daemon.
     pub ended_at_ms: u64,
-    /// Whether a new daemon took over the job, so its wait is unknown.
+    /// Whether the daemon counted the job without granting it, because a new
+    /// daemon took it over or `deadband run --now` started it.
     pub seated: bool,
     /// The job's label, at most 64 bytes.
     pub label: Label,

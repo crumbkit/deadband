@@ -6,8 +6,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `deadband run --now` starts its job at once, whatever the load, the queue or
+  the free disk is. The daemon still counts the job, so `deadband status`
+  shows it and waiting jobs see its load. `admission::start_now` does the same
+  for a program that embeds deadband.
+
 ### Changed
 
+- The line that `deadband run` prints while its job waits says how to skip the
+  wait with `--now`.
 - deadband's compliance report now takes the results of the CI checks
   `lane` and `macos` from trew. A check that did not finish leaves its
   rules `not_run` with the code `trew::lanes::<result>`.

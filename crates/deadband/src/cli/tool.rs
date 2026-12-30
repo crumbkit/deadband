@@ -74,10 +74,16 @@ pub const TOOL: Tool = Tool::new()
                     .effects(Effects::read_only())
                     .document(STATUS),
                 Leaf::new(&["run"])
-                    .examples(&[Example::new(
-                        &["--label", "tests", "--", "cargo", "test"],
-                        "Run cargo test once the daemon admits it",
-                    )])
+                    .examples(&[
+                        Example::new(
+                            &["--label", "tests", "--", "cargo", "test"],
+                            "Run cargo test once the daemon admits it",
+                        ),
+                        Example::new(
+                            &["--now", "--", "cargo", "test"],
+                            "Run cargo test at once, without the wait",
+                        ),
+                    ])
                     .effects(Effects::additive().all_or_none().open_world())
                     .passes_on_exit("the job")
                     .prints_no_result(),

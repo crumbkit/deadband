@@ -139,6 +139,11 @@ pub struct RunArgs {
     #[arg(long, value_enum)]
     pub lane: Option<Lane>,
 
+    /// Start the job at once, without waiting for the load, the queue or the
+    /// free disk. The daemon still counts the job as running.
+    #[arg(long)]
+    pub now: bool,
+
     /// The command to run, after `--`.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     pub command: Vec<OsString>,
