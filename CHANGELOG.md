@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 ### Added
 
 - `deadband run --now` starts its job at once, whatever the load, the queue or
@@ -17,33 +19,17 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The line that `deadband run` prints while its job waits says how to skip the
   wait with `--now`.
-- deadband's compliance report now takes the results of the CI checks
-  `lane` and `macos` from trew. A check that did not finish leaves its
-  rules `not_run` with the code `trew::lanes::<result>`.
-- deadband builds with crumbkit 0.9.1, and every document it prints is
-  unchanged.
-  deadband recognises more coding agents, and asks them for `--yes` where
-  it asks a person to confirm.
-- deadband's compliance report judges BASE-59 and BASE-60 of the Rust
-  standards, with the CI steps `debug profile` and `rebuild`.
-- A pull request to deadband fails when it adds a source file over 400
-  lines, takes one past 400, or grows one already over 400 (REPO-12).
-- deadband builds with crumbkit 0.9.2. A config age that does not parse,
-  such as `reclaim_timeout` or `stuck_after`, is now refused with
-  crumbkit's message, which lists the units with examples.
-- deadband builds with crumbkit 0.9.3 and reads the clock through
-  crumbkit-clock, so it keeps no clock module of its own. Its times and
-  deadlines are unchanged.
-- deadband's test code may now call the methods that clippy.toml refuses,
-  without an exception. Production code is checked as before.
-- deadband builds with crumbkit 0.9.4. Lists print at most 20 rows of
-  text unless you type `--limit` or `--all`, and a line after the rows
-  names the command for the rest. `self usage --json` prints at most 25
-  rows unless you type `--all`.
-- deadband builds with crumbkit 0.9.5. `schemas list` and `commands list`
-  end at their last row or count line, without the `Next:` step or the
-  exit-codes note, unless you type `--all`, `--long`, `--fields` or
-  `--limit`.
+- deadband builds with crumbkit 0.9.5. Lists print at most 20 rows of text
+  unless you type `--limit` or `--all`, and a line after the rows names the
+  command for the rest.
+- `self usage --json` prints at most 25 rows unless you type `--all`.
+- `schemas list` and `commands list` end at their last row or count line,
+  without the `Next:` step or the exit-codes note, unless you type `--all`,
+  `--long`, `--fields` or `--limit`.
+- A config age that does not parse, such as `reclaim_timeout` or
+  `stuck_after`, is refused with a message that lists the units with examples.
+- deadband recognises more coding agents, and asks them for `--yes` where it
+  asks a person to confirm.
 
 ## [0.6.0] - 2026-12-25
 
