@@ -3,7 +3,8 @@
 //! give each rule that the `lane` job checks that job's result, and that they
 //! give each case of the suite `gates` the result of the case's own job,
 //! which runs in every run that reports, and that they give REPO-12 the
-//! `file-size` job's result. It also holds the check of BASE-21, that no
+//! `file-size` job's result, and that repo-standards.toml binds REPO-10 and
+//! REPO-11 to secrets.toml. It also holds the check of BASE-21, that no
 //! production `.rs` file is longer than 1,000 lines.
 
 // clippy allows `expect` and `panic` only in code under `cfg(test)`, and an
