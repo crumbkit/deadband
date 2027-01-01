@@ -99,9 +99,10 @@ deadband run --try -- cargo nextest run
 When headroom allows and no other job waits ahead in the queue, `--try`
 runs the job just like `deadband run`. When the daemon cannot admit the job
 right now, `--try` does not enqueue it, prints one line naming the hold
-reason on standard error, and exits with 75 (`EX_TEMPFAIL`). When no daemon
-is running or reachable, `--try` fails open and starts the job. `--try`
-conflicts with `--now`.
+reason on standard error, and exits with 75 (`EX_TEMPFAIL`). If the child
+command starts and exits with 75 itself, `deadband run --try` exits with 75
+as well. When no daemon is running or reachable, `--try` fails open and
+starts the job. `--try` conflicts with `--now`.
 
 `--now` starts the job at once, whatever the load, the queue or the free
 disk is:

@@ -74,16 +74,29 @@ impl MemInfo {
     }
 }
 
+/// Resolves memory pressure from optional `/proc/pressure/memory` text,
+/// falling back to `meminfo.pressure()` when PSI is absent or unparsable.
+///
+/// # Errors
+///
+/// Returns [`Unreadable::ProcValue`] when PSI is unavailable or unparsable
+/// and `meminfo` lacks valid `MemTotal` or `MemAvailable`.
+pub(crate) fn resolve_memory_pressure(
+    psi: Option<&str>,
+    meminfo: MemInfo,
+) -> Result<Pressure, Unreadable> {
+    psi.and_then(|text| parse_psi_memory(text).ok())
+        .map_or_else(|| meminfo.pressure(), Ok)
+}
+
 /// Takes one sample of the Linux machine from `/proc/loadavg`, `/proc/meminfo`
 /// and `/proc/pressure/memory`.
 #[cfg(target_os = "linux")]
 pub(super) fn sample() -> Result<Sample, Unreadable> {
     let load_1m = parse_loadavg(&read_proc(LOADAVG_PATH)?)?;
     let meminfo = parse_meminfo(&read_proc(MEMINFO_PATH)?)?;
-    let memory_pressure = match read_proc(PSI_MEMORY_PATH) {
-        Ok(psi) => parse_psi_memory(&psi)?,
-        Err(_) => meminfo.pressure()?,
-    };
+    let psi = read_proc(PSI_MEMORY_PATH).ok();
+    let memory_pressure = resolve_memory_pressure(psi.as_deref(), meminfo)?;
     Ok(Sample {
         load_1m,
         memory_pressure,

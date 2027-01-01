@@ -168,7 +168,7 @@ fn the_per_user_temporary_directory_is_an_existing_absolute_directory_without_a_
 mod linux_parsers {
     use super::super::linux::{
         LOADAVG_PATH, MEMINFO_PATH, MemInfo, PSI_MEMORY_PATH, parse_loadavg, parse_meminfo,
-        parse_psi_memory,
+        parse_psi_memory, resolve_memory_pressure,
     };
     use super::super::{Pressure, Unreadable};
 
@@ -333,6 +333,32 @@ SwapFree:        1500000 kB
         assert_eq!(
             parse_err.fields()[0].value(),
             &FieldValue::from(LOADAVG_PATH)
+        );
+    }
+
+    #[test]
+    fn unparsable_or_absent_psi_falls_back_to_meminfo_pressure() {
+        let warn_mem = MemInfo {
+            mem_total_bytes: 10_000_000 * 1024,
+            mem_available_bytes: Some(800_000 * 1024),
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+        };
+        assert_eq!(
+            resolve_memory_pressure(None, warn_mem).ok(),
+            Some(Pressure::Warn)
+        );
+        assert_eq!(
+            resolve_memory_pressure(Some("unexpected format\n"), warn_mem).ok(),
+            Some(Pressure::Warn)
+        );
+        assert_eq!(
+            resolve_memory_pressure(
+                Some("some avg10=30.00 avg60=10.00 avg300=5.00 total=100\n"),
+                warn_mem
+            )
+            .ok(),
+            Some(Pressure::Critical)
         );
     }
 

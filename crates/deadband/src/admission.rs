@@ -8,15 +8,17 @@
 //! share of the cores, and the line passed to `notify` says why. A daemon
 //! that is missing, gone or slow to answer does not block a job: the daemon
 //! has 2 seconds to take the `Ask` request and send its first answer
-//! (`Granted` or `Queued`). Once `Queued` arrives, a waiting job waits
-//! without a deadline until the daemon grants it or closes the connection.
+//! (`Granted`, `Queued` or `Busy`). Once `Queued` arrives, a waiting job
+//! waits without a deadline until the daemon grants it or closes the
+//! connection.
 //!
 //! The job's `pid` in the daemon's listing is the calling process's id
 //! (`std::process::id()`). A program that holds the lease for a child
 //! process reports its own pid, not the child's.
 //!
-//! [`start_now`] starts the job without the wait and tells the daemon that
-//! it runs.
+//! [`admit_try`] asks for a place without waiting, returning `Err` with the
+//! hold when the daemon cannot start the job right now. [`start_now`] starts
+//! the job without the wait and tells the daemon that it runs.
 //!
 //! `admit` writes nothing to a log or to standard error. Each line it has
 //! to report goes to the `notify` callback, and the caller chooses where

@@ -57,6 +57,8 @@ jobs:
         run: cargo shear
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets --all-features
+      - name: clippy (cli without tui)
+        run: cargo clippy --locked --no-default-features --features cli --all-targets -- -D warnings
       - name: clippy (lean lib)
         run: cargo clippy --locked --no-default-features --lib --tests
       - name: tests
@@ -89,6 +91,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: clippy
         run: cargo clippy --locked --workspace --all-targets --all-features
+      - name: clippy (cli without tui)
+        run: cargo clippy --locked --no-default-features --features cli --all-targets -- -D warnings
       - name: clippy (lean lib)
         run: cargo clippy --locked --no-default-features --lib --tests
       - name: tests

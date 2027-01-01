@@ -2,9 +2,10 @@
 //! JSON object per line.
 //!
 //! A client opens one connection per request. `run` sends [`Request::Ask`],
-//! reads [`Reply::Granted`] or [`Reply::Queued`] and then, if it waited,
-//! [`Reply::Granted`], which carries the job's threads, keeps the connection
-//! open while its job runs, and sends [`Request::Done`] when the job ends.
+//! reads [`Reply::Granted`] or [`Reply::Queued`] (or [`Reply::Busy`] for
+//! `run --try`) and then, if it waited, [`Reply::Granted`], which carries
+//! the job's threads, keeps the connection open while its job runs, and
+//! sends [`Request::Done`] when the job ends.
 //! The daemon counts the job as running until that line arrives or the
 //! connection closes. `run --now` sends [`Request::Now`] without waiting for
 //! a reply and keeps the connection open while its job runs. `status` sends

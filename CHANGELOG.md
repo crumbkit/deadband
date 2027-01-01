@@ -31,6 +31,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `default-features = false` now moves `daemon`, `serve`, `cli`, `job`, and
+  `name` behind the `cli` feature; consumers whose tests spawn an in-process
+  daemon can enable `cli` in `[dev-dependencies]`. `Request::Ask` now wraps
+  `Ask` (`job` + `try_only`) instead of `Job` directly while keeping the
+  blocking wire JSON unchanged.
 - Restart the running daemon (`brew services restart deadband`) after
   upgrading. `Request::Now` accepts the older `"seat"` wire tag so older
   clients are still counted without retrying.

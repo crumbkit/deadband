@@ -326,6 +326,49 @@ fn a_small_disk_under_200_gib_skips_graduated_caps_while_keeping_the_critical_fl
 }
 
 #[test]
+fn a_zero_size_or_sub_20_gib_filesystem_never_holds_forever_on_the_20_gib_floor() {
+    // Zero-block virtual filesystems report total_bytes == 0 and hold nothing.
+    let virtual_fs = Reading {
+        disk: Some(disk(0, 0)),
+        ..calm()
+    };
+    assert_eq!(disk_slot_cap(&disk(0, 0)), None);
+    assert_eq!(
+        admits(Some(&virtual_fs), &running(0, 0), &limits(4, 16)),
+        Ok(())
+    );
+
+    // A 16 GiB Linux volume uses the 3% floor instead of the 20 GiB absolute floor.
+    let small_ok = Reading {
+        disk: Some(disk(8, 16)),
+        ..calm()
+    };
+    assert_eq!(disk_slot_cap(&disk(8, 16)), None);
+    assert_eq!(
+        admits(Some(&small_ok), &running(1, 0), &limits(4, 16)),
+        Ok(())
+    );
+
+    let small_critical = Disk {
+        free_bytes: 300 * 1024 * 1024,
+        total_bytes: 16 * GIB,
+    };
+    assert_eq!(disk_slot_cap(&small_critical), Some(0));
+    let low = Reading {
+        disk: Some(small_critical),
+        ..calm()
+    };
+    assert_eq!(
+        admits(Some(&low), &running(0, 0), &limits(4, 16)),
+        Err(Hold::Disk {
+            free_bytes: small_critical.free_bytes,
+            total_bytes: small_critical.total_bytes,
+            cap: None,
+        })
+    );
+}
+
+#[test]
 fn a_job_waits_on_a_critically_low_disk_even_when_nothing_runs() {
     let full = Reading {
         disk: Some(disk(1, 1000)),

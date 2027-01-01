@@ -120,21 +120,13 @@ pub fn admits(reading: Option<&Reading>, running: &Running, limits: &Limits) -> 
     }
     if let Some(disk) = reading.and_then(|reading| reading.disk)
         && let Some(cap) = disk_slot_cap(&disk)
+        && (cap == 0 || running.all >= cap)
     {
-        if cap == 0 {
-            return Err(Hold::Disk {
-                free_bytes: disk.free_bytes,
-                total_bytes: disk.total_bytes,
-                cap: None,
-            });
-        }
-        if running.all >= cap {
-            return Err(Hold::Disk {
-                free_bytes: disk.free_bytes,
-                total_bytes: disk.total_bytes,
-                cap: Some(cap),
-            });
-        }
+        return Err(Hold::Disk {
+            free_bytes: disk.free_bytes,
+            total_bytes: disk.total_bytes,
+            cap: (cap > 0).then_some(cap),
+        });
     }
     let Some(reading) = reading.filter(|_| running.all > 0) else {
         return Ok(());
@@ -163,20 +155,24 @@ pub fn admits(reading: Option<&Reading>, running: &Running, limits: &Limits) -> 
     Ok(())
 }
 
-/// Reports whether `disk` has less free space than
-/// [`DISK_CRITICAL_BYTES`] or [`DISK_CRITICAL_PERCENT`] of the disk.
+/// Reports whether `disk` is critically short of free space: below
+/// [`DISK_CRITICAL_BYTES`] on disks of at least [`DISK_CRITICAL_BYTES`], or
+/// below [`DISK_CRITICAL_PERCENT`] of the disk. Returns `false` for a
+/// filesystem reporting zero total bytes.
 #[must_use]
 pub fn disk_critical(disk: &Disk) -> bool {
-    disk.free_bytes < DISK_CRITICAL_BYTES || disk.free_percent() < DISK_CRITICAL_PERCENT
+    if disk.total_bytes == 0 {
+        return false;
+    }
+    let under_bytes =
+        disk.total_bytes >= DISK_CRITICAL_BYTES && disk.free_bytes < DISK_CRITICAL_BYTES;
+    under_bytes || disk.free_percent() < DISK_CRITICAL_PERCENT
 }
 
-/// Returns the maximum number of concurrent jobs that `disk`'s free space
-/// allows, or `None` when the disk imposes no cap below `max_jobs`.
-///
-/// Returns `Some(0)` when [`disk_critical`] holds. On disks of at least
-/// [`DISK_GRADUATED_MIN_TOTAL_BYTES`], steps down across
-/// [`DISK_HEADROOM_TIERS`]: `< 35 GiB` caps at 1 slot, `< 50 GiB` at 2,
-/// `< 65 GiB` at 3, and `>= 65 GiB` imposes no cap.
+/// Returns the maximum concurrent jobs `disk` allows, or `None` when it
+/// imposes no cap below `max_jobs`: `Some(0)` when [`disk_critical`] holds,
+/// stepped down across [`DISK_HEADROOM_TIERS`] on disks of at least
+/// [`DISK_GRADUATED_MIN_TOTAL_BYTES`], and `None` otherwise.
 #[must_use]
 pub fn disk_slot_cap(disk: &Disk) -> Option<usize> {
     if disk_critical(disk) {

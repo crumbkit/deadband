@@ -11,7 +11,10 @@ zizmor .
 cargo deny --locked check bans licenses sources
 cargo shear
 cargo clippy --locked --workspace --all-targets --all-features
+cargo clippy --locked --no-default-features --features cli --all-targets -- -D warnings
+cargo clippy --locked --no-default-features --lib --tests
 cargo nextest run --locked --workspace --all-features
+cargo nextest run --locked --no-default-features --lib -j 4
 cargo test --locked --doc --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 ```
