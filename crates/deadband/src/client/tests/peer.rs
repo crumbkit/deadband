@@ -16,9 +16,8 @@ use crate::client::{
     Admission, Unasked, ask_checked, check_directory, connect_checked, jobs_checked, peer_uid,
 };
 use crate::daemon::DirectoryFault;
-use crate::history::tests::Scratch;
 use crate::protocol::{Jobs, Reply, Request, read_line};
-use crate::testing::socket_path;
+use crate::testing::{TestHome, socket_path};
 
 /// Returns the uid of the user who runs the tests.
 fn own() -> u32 {
@@ -54,7 +53,7 @@ fn first_request(path: &Path) -> JoinHandle<Option<Request>> {
 fn a_daemon_of_another_user_is_not_sent_the_command_line_and_the_job_starts() {
     let path = socket_path();
     let received = first_request(&path);
-    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, None, foreign);
+    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, foreign);
     let Admission::Open(unasked) = admission else {
         panic!("a daemon of another user granted the job");
     };
@@ -70,7 +69,7 @@ fn a_daemon_of_the_same_user_is_sent_the_command_line_and_grants_the_job() {
     let (path, received) = scripted(vec![Reply::Granted {
         threads: Threads::new(1),
     }]);
-    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, None, same);
+    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, same);
     assert!(matches!(admission, Admission::Granted(_)), "{admission:?}");
     assert_eq!(
         received.recv().expect("the ask arrives"),
@@ -108,11 +107,6 @@ fn status_of_a_daemon_of_the_same_user_asks_and_reads_the_jobs() {
         running: Vec::new(),
         waiting: Vec::new(),
         held: None,
-        reclaim: None,
-        reclaiming: None,
-        stuck: Vec::new(),
-        busiest: None,
-        unreadable: false,
     };
     let (path, received) = scripted(vec![Reply::Jobs(listed.clone())]);
     let answer = jobs_checked(&path, ANSWER_WITHIN, same).expect("the daemon answers");
@@ -127,7 +121,7 @@ fn status_of_a_daemon_of_the_same_user_asks_and_reads_the_jobs() {
 fn a_peer_whose_credentials_cannot_be_read_starts_the_job() {
     let path = socket_path();
     let received = first_request(&path);
-    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, None, unreadable);
+    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, unreadable);
     assert!(
         matches!(admission, Admission::Open(Unasked::Unreachable { .. })),
         "{admission:?}"
@@ -142,7 +136,7 @@ fn the_system_reports_this_user_as_the_peer_of_a_socket_this_user_made() {
 }
 
 /// Makes a directory under `scratch` with exactly `mode`.
-fn directory_with(scratch: &Scratch, name: &str, mode: u32) -> std::path::PathBuf {
+fn directory_with(scratch: &TestHome, name: &str, mode: u32) -> std::path::PathBuf {
     let directory = scratch.path().join(name);
     DirBuilder::new()
         .create(&directory)
@@ -153,7 +147,7 @@ fn directory_with(scratch: &Scratch, name: &str, mode: u32) -> std::path::PathBu
 
 #[test]
 fn a_socket_in_a_directory_of_another_user_is_not_asked() {
-    let scratch = Scratch::new();
+    let scratch = TestHome::new();
     let directory = directory_with(&scratch, "deadband", 0o700);
     let refused = check_directory(&directory.join("deadband.sock"), own() + 1)
         .expect_err("another user's directory is refused");
@@ -173,7 +167,7 @@ fn a_socket_in_a_directory_of_another_user_is_not_asked() {
 
 #[test]
 fn a_socket_in_a_directory_that_anyone_can_write_to_is_not_asked() {
-    let scratch = Scratch::new();
+    let scratch = TestHome::new();
     let open = directory_with(&scratch, "open", 0o777);
     let refused = check_directory(&open.join("deadband.sock"), own())
         .expect_err("a world-writable directory is refused");
@@ -199,11 +193,11 @@ fn a_socket_in_a_directory_that_anyone_can_write_to_is_not_asked() {
 
 #[test]
 fn a_job_starts_at_once_when_the_socket_is_in_a_directory_anyone_can_write_to() {
-    let scratch = Scratch::new();
+    let scratch = TestHome::new();
     let open = directory_with(&scratch, "open", 0o777);
     let path = open.join("deadband.sock");
     let _listener = UnixListener::bind(&path).expect("the socket binds");
-    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, None, same);
+    let admission = ask_checked(&path, &job(), ANSWER_WITHIN, |_, _| {}, same);
     assert!(
         matches!(admission, Admission::Open(Unasked::Directory { .. })),
         "{admission:?}"

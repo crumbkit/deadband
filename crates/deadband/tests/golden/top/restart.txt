@@ -2,7 +2,7 @@
 
  workspace        job                         -10m        -8m        -6m         -4m        -2m      now  state
                   board-cli-test              │           │          │     ░░░░█████████████████████████  run 4m
-                  mxv-build                 ▲ │           │          │           │      ░░░░████████████  run 2m
+                  mxv-build                   │           │          │           │      ░░░░████████████  run 2m
                   crumbkit-tool               │           │          │           │      ░░░░░░░░░░░░░░░░  wait 2m
                   starmap-check               │           │          │           │          │  ░░░░█████  run 48s
                   mxv-l-deny                  │           │          │           │          │  ░░░░░░░░░  wait 1m

@@ -4,7 +4,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
-use super::{AMBER, DIM, GREEN, HI, RED, TEAL, TEXT, VIOLET, bold, fg, fit, put, short};
+use super::{AMBER, DIM, GREEN, HI, RED, TEAL, TEXT, bold, fg, fit, put, short};
 use crate::protocol::Exit;
 use crate::tui::model::{Row, Status};
 
@@ -13,8 +13,7 @@ const WIDE: u16 = 100;
 
 /// The widths of the workspace and job columns at the left of the rows,
 /// which depend on the terminal's width. One blank column lies between
-/// them, the fast-lane sign follows the job column, and the time axis
-/// starts three columns after the job column.
+/// them, and the time axis starts three columns after the job column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Columns {
     /// The width of the workspace column.
@@ -45,14 +44,14 @@ impl Columns {
         1 + self.workspace + 1
     }
 
-    /// Returns the column of the fast-lane sign, right after the job column.
-    const fn lane_x(self) -> u16 {
+    /// Returns the column where the job column ends.
+    const fn job_end(self) -> u16 {
         self.job_x() + self.job
     }
 
     /// Returns the column where the time axis starts.
     pub(super) const fn axis_x(self) -> u16 {
-        self.lane_x() + 3
+        self.job_end() + 3
     }
 }
 
@@ -73,7 +72,7 @@ pub(super) fn names(buffer: &mut Buffer, y: u16, row: &Row, columns: Columns, li
         &fit(&row.workspace, workspace_width),
         workspace,
     );
-    let end = columns.lane_x();
+    let end = columns.job_end();
     let mut x = columns.job_x();
     if row.shows_label {
         let text = fit(&row.label, usize::from(columns.job));
@@ -94,38 +93,21 @@ pub(super) fn names(buffer: &mut Buffer, y: u16, row: &Row, columns: Columns, li
 
 /// Draws one job's row on an axis `width` columns wide.
 pub(super) fn draw_row(buffer: &mut Buffer, y: u16, row: &Row, width: u16, columns: Columns) {
-    let live = matches!(
-        row.status,
-        Status::Waiting(_) | Status::Running(_) | Status::Stuck(_)
-    );
+    let live = matches!(row.status, Status::Waiting(_) | Status::Running(_));
     names(buffer, y, row, columns, live);
     let axis_x = columns.axis_x();
-    let lane = if row.fast {
-        put(buffer, columns.lane_x(), y, "▲", fg(VIOLET));
-        VIOLET
-    } else {
-        TEAL
-    };
     for column in row.waited.clone() {
         put(buffer, axis_x + column, y, "░", fg(AMBER));
     }
     let glyph = if live { "█" } else { "▒" };
     for column in row.ran.clone() {
-        put(buffer, axis_x + column, y, glyph, fg(lane));
-    }
-    for column in row.stuck.iter().flat_map(Clone::clone) {
-        put(buffer, axis_x + column, y, "▓", fg(RED));
+        put(buffer, axis_x + column, y, glyph, fg(TEAL));
     }
     let (text, color, sign) = status_text(row.status);
     if let (Some(column), Some((sign, sign_color))) = (row.mark, sign) {
         put(buffer, axis_x + column, y, sign, bold(sign_color));
     }
-    let style = if matches!(row.status, Status::Stuck(_)) {
-        bold(color)
-    } else {
-        fg(color)
-    };
-    put(buffer, axis_x + width + 2, y, &text, style);
+    put(buffer, axis_x + width + 2, y, &text, fg(color));
 }
 
 /// Returns the text at the right of a row, its colour, and the sign after
@@ -134,7 +116,6 @@ fn status_text(status: Status) -> (String, Color, Option<(&'static str, Color)>)
     match status {
         Status::Waiting(age) => (format!("wait {}", short(age)), AMBER, None),
         Status::Running(age) => (format!("run {}", short(age)), TEAL, None),
-        Status::Stuck(quiet) => (format!("stuck {}", short(quiet)), RED, None),
         Status::Left { waited } => (format!("left {}", short(waited)), DIM, Some(("·", DIM))),
         Status::Finished { exit, ran } => {
             let (words, color, sign) = match exit {

@@ -1,22 +1,12 @@
-//! End-to-end tests of the `deadband skills` commands. Each test runs the
-//! built binary with `HOME` set to a temporary directory of its own, so no
-//! test installs into the real home directory.
-
-// clippy allows `expect` only in code under `cfg(test)`, and an integration
-// test's helper functions are not under it without this attribute.
-#![cfg(test)]
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
+//! End-to-end tests of the `deadband skills` commands.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// A temporary home with an empty `.agents/skills` directory. Dropping it
-/// removes the directory.
 struct Home(PathBuf);
 
 impl Home {
-    /// Creates a home that only `name` uses.
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("db-skills-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
@@ -35,8 +25,6 @@ impl Drop for Home {
     }
 }
 
-/// Runs the built `deadband` binary with `args`, a cleared environment and
-/// `HOME` set to `home`, and returns its output.
 fn deadband(home: &Home, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
@@ -47,8 +35,7 @@ fn deadband(home: &Home, args: &[&str]) -> Output {
         .env("XDG_STATE_HOME", home.path().join("state"))
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("DEADBAND_SOCKET", home.path().join("db.sock"));
-    let output = command.output();
-    output.expect("the binary starts")
+    command.output().expect("the binary starts")
 }
 
 fn stdout(output: &Output) -> String {

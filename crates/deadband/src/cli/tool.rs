@@ -3,20 +3,15 @@
 use crumbkit::Tool;
 use crumbkit::commands::COMMANDS_LIST;
 use crumbkit::completion::COMPLETION_PRINT;
-use crumbkit::help::{Effects, Example, FileFormat, Goal, Group, Help, Leaf};
+use crumbkit::help::{Effects, Example, Goal, Group, Help, Leaf};
 use crumbkit::schemas::{SCHEMAS_LIST, SCHEMAS_SHOW};
 use crumbkit::tool::{Exit, Failures};
 
 use super::SkillsCommand;
-use super::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED, JOB_STUCK, JOB_UNREADABLE};
-use super::service::{
-    SERVICE_INSTALL, SERVICE_LAUNCHCTL_FAILED, SERVICE_LOCKED, SERVICE_PLIST_UNREADABLE,
-    SERVICE_UNINSTALL, SERVICE_UNLOCATED, SERVICE_UNSUPPORTED, SERVICE_WRITE_FAILED,
-};
+use super::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED};
 use super::status::STATUS;
 use crate::daemon::{SOCKET_DIRECTORY, SOCKET_UNUSABLE};
 use crate::probe::{MACHINE_UNREADABLE, MACHINE_UNSUPPORTED};
-use crate::reclaim::CONFIG;
 #[cfg(feature = "tui")]
 use crate::tui::{EXIT_INTERRUPTED, TOP_NOT_A_TERMINAL, TOP_TERMINAL_FAILED};
 
@@ -29,10 +24,6 @@ pub const EXIT_DAEMON: u8 = 4;
 /// The exit code of a `deadband top` that has no terminal or lost it.
 #[cfg(feature = "tui")]
 pub const EXIT_TOP: u8 = 5;
-
-/// The exit code of a `deadband service` command that could not install or
-/// uninstall the launchd agent.
-pub const EXIT_SERVICE: u8 = 6;
 
 /// The exit code of a `deadband run` whose program was found but could not
 /// start, as `env` and `timeout` report it.
@@ -53,7 +44,6 @@ pub const TOOL: Tool = Tool::new()
                     Goal::new("Run a heavy job when the machine has room", &["run"]),
                     Goal::new("See the machine and its jobs", &["status", "top"]),
                     Goal::new("Admit jobs", &["daemon"]),
-                    Goal::new("Start the daemon at login", &["service"]),
                     Goal::new("Explore the commands", &["commands", "schemas"]),
                     Goal::new("Install deadband's skill", &["skills"]),
                     Goal::new("Set up shell completion", &["completion"]),
@@ -92,23 +82,6 @@ pub const TOOL: Tool = Tool::new()
                     )])
                     .effects(Effects::additive())
                     .prints_no_result(),
-                Leaf::new(&["service", "install"])
-                    .examples(&[
-                        Example::new(
-                            &[],
-                            "Install the launchd agent that runs the daemon at login",
-                        ),
-                        Example::new(&["--dry-run"], "Print the plist and the launchctl steps"),
-                    ])
-                    .effects(Effects::additive().idempotent())
-                    .document(SERVICE_INSTALL),
-                Leaf::new(&["service", "uninstall"])
-                    .examples(&[Example::new(
-                        &["--yes"],
-                        "Unload the launchd agent and delete its plist without asking",
-                    )])
-                    .effects(Effects::destructive().idempotent())
-                    .document(SERVICE_UNINSTALL),
                 #[cfg(feature = "tui")]
                 Leaf::new(&["top"])
                     .examples(&[Example::new(
@@ -127,14 +100,14 @@ pub const TOOL: Tool = Tool::new()
                 Leaf::new(&["schemas", "list"])
                     .examples(&[Example::new(
                         &[],
-                        "List the documents deadband prints and its config file format",
+                        "List the JSON documents deadband prints",
                     )])
                     .document(SCHEMAS_LIST)
                     .effects(Effects::read_only()),
                 Leaf::new(&["schemas", "show"])
                     .examples(&[Example::new(
-                        &["deadband/config/v1"],
-                        "Print the JSON Schema of the daemon's config file",
+                        &["deadband/status/v2"],
+                        "Print the JSON Schema of `deadband status --json`",
                     )])
                     .document(SCHEMAS_SHOW)
                     .effects(Effects::read_only()),
@@ -148,18 +121,10 @@ pub const TOOL: Tool = Tool::new()
                     )])
                     .effects(Effects::read_only())
                     .document(COMPLETION_PRINT),
-            ])
-            .file_formats(&[FileFormat::new(CONFIG)]),
+            ]),
     )
     .failures(
         Failures::new().exits(&[
-            // `status` exits with crumbkit's default failure code for these.
-            Exit::new(
-                1,
-                "`status` lists a stuck job (`deadband::job::stuck`), or the daemon could not read the jobs' processes (`deadband::job::unreadable`).",
-            )
-            .commands(&[&["status"]])
-            .failures(&[JOB_STUCK, JOB_UNREADABLE]),
             Exit::new(EXIT_MACHINE, "deadband could not read the machine.")
                 .commands(&[&["status"]])
                 .failures(&[MACHINE_UNREADABLE, MACHINE_UNSUPPORTED]),
@@ -169,19 +134,6 @@ pub const TOOL: Tool = Tool::new()
             )
             .commands(&[&["daemon"]])
             .failures(&[SOCKET_UNUSABLE, SOCKET_DIRECTORY]),
-            Exit::new(
-                EXIT_SERVICE,
-                "deadband could not install or uninstall its launchd agent.",
-            )
-            .commands(&[&["service", "install"], &["service", "uninstall"]])
-            .failures(&[
-                SERVICE_UNSUPPORTED,
-                SERVICE_UNLOCATED,
-                SERVICE_PLIST_UNREADABLE,
-                SERVICE_WRITE_FAILED,
-                SERVICE_LAUNCHCTL_FAILED,
-                SERVICE_LOCKED,
-            ]),
             Exit::new(
                 EXIT_NOT_STARTED,
                 "the program given to `run` was found but could not start.",

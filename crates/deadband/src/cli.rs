@@ -10,7 +10,6 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use crumbkit::{NoInput, Prose, Sink, ViewFlags};
 
-use crate::admit::Lane;
 use crate::client::{self, ANSWER_WITHIN};
 use crate::daemon::Log;
 use crate::environment::Environment;
@@ -18,24 +17,19 @@ use crate::probe::{Probe, Unreadable};
 
 mod commands;
 mod explore;
-pub mod service;
 mod setup;
 mod status;
 #[cfg(test)]
 mod tests;
 mod tool;
 
-use self::commands::Flagged;
-pub use self::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED, JOB_STUCK, JOB_UNREADABLE, NotStarted};
+pub use self::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED, NotStarted};
 pub use self::explore::{CommandsCommand, SchemasCommand};
-pub use self::service::{LaunchAgent, ServiceCommand};
 pub use self::setup::{CompletionCommand, SKILL};
 pub use self::status::{STATUS, ShownJob, Status};
 #[cfg(feature = "tui")]
 pub use self::tool::EXIT_TOP;
-pub use self::tool::{
-    EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, EXIT_SERVICE, TOOL,
-};
+pub use self::tool::{EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, TOOL};
 
 crumbkit_skills::skills_command!(
     /// The commands of `deadband skills`, which install, check and print
@@ -77,14 +71,8 @@ pub enum Command {
     /// Run the daemon that admits jobs, in the foreground.
     ///
     /// `daemon` exits with 0 when another daemon already serves the socket,
-    /// so launchd does not start it again.
+    /// so a service manager does not start it again.
     Daemon(DaemonArgs),
-    /// Install or uninstall the launchd agent that runs the daemon at login.
-    Service {
-        /// What to do with the agent.
-        #[command(subcommand)]
-        command: ServiceCommand,
-    },
     /// Show the last ten minutes of jobs, load and holds in the terminal.
     #[cfg(feature = "tui")]
     Top,
@@ -94,8 +82,7 @@ pub enum Command {
         #[command(subcommand)]
         command: CommandsCommand,
     },
-    /// Explore the JSON documents that deadband prints and the files it
-    /// reads.
+    /// Explore the JSON documents that deadband prints.
     Schemas {
         /// The command to run.
         #[command(subcommand)]
@@ -122,13 +109,6 @@ pub struct RunArgs {
     /// the program's name.
     #[arg(long)]
     pub label: Option<String>,
-
-    /// The lane the job waits in. Waiting fast jobs start first and get
-    /// one more thread, and normal jobs run at nice 5. The default is the
-    /// fast lane when the priority file matches the job, and the normal
-    /// lane otherwise.
-    #[arg(long, value_enum)]
-    pub lane: Option<Lane>,
 
     /// Start the job at once, without waiting for the load, the queue or the
     /// free disk. The daemon still counts the job as running.
@@ -166,8 +146,6 @@ pub struct Machine<P> {
     pub cores: Option<NonZeroUsize>,
     /// What deadband read from the environment.
     pub environment: Environment,
-    /// deadband's launchd agent, or `None` on a platform without launchd.
-    pub service: Option<LaunchAgent>,
 }
 
 impl<P: fmt::Debug> fmt::Debug for Machine<P> {
@@ -178,7 +156,6 @@ impl<P: fmt::Debug> fmt::Debug for Machine<P> {
             .field("socket_directory", &self.socket_directory)
             .field("cores", &self.cores)
             .field("environment", &self.environment)
-            .field("service", &self.service)
             .finish_non_exhaustive()
     }
 }
@@ -198,7 +175,7 @@ pub fn run<P: Probe + Clone + Send + 'static>(machine: &Machine<P>) -> ExitCode 
     if matches!(cli.command, Command::Status) {
         return crumbkit::finish(output, STATUS, status(machine));
     }
-    let exit = dispatch(&mut Sink::standard(), output, machine, cli.command, true);
+    let exit = dispatch(&mut Sink::standard(), output, machine, cli.command);
     crumbkit::events::ended(exit, None)
 }
 
@@ -214,27 +191,21 @@ pub fn run_to<O: Write, W: Write, T: Into<OsString>, P: Probe + Clone + Send + '
         Ok(parsed) => parsed,
         Err(stop) => return stop.exit(),
     };
-    dispatch(sink, output, machine, cli.command, false)
+    dispatch(sink, output, machine, cli.command)
 }
 
 /// Runs `command` against `machine` and prints the result to `sink`, for
-/// both `run` and `run_to`. `deadband service uninstall` asks its question
-/// at the terminal when `terminal` is true, and through `sink` otherwise.
-/// Returns the exit code.
+/// both `run` and `run_to`. Returns the exit code.
 fn dispatch<O: Write, W: Write, P: Probe + Clone + Send + 'static>(
     sink: &mut Sink<O, W>,
     mut output: crumbkit::Run,
     machine: &Machine<P>,
     command: Command,
-    terminal: bool,
 ) -> u8 {
     match command {
         Command::Status => crumbkit::finish_to(sink, output, STATUS, status(machine)),
         Command::Run(args) => commands::run(sink, &mut output, machine, args),
         Command::Daemon(args) => commands::daemon(sink, &mut output, machine, &args),
-        Command::Service { command } => {
-            commands::service(sink, output, machine, &command, terminal)
-        }
         #[cfg(feature = "tui")]
         Command::Top => commands::top(sink, &mut output, machine),
         Command::Commands { command } => explore::commands(sink, output, &command),
@@ -255,23 +226,12 @@ fn status<P: Probe>(machine: &Machine<P>) -> Result<Prose<Status>, Unreadable> {
         .as_deref()
         .ok_or_else(|| "the home directory is unknown".to_owned())
         .and_then(|home| machine.probe.disk(home).map_err(|error| error.to_string()));
-    let daemon = client::jobs(&machine.socket, ANSWER_WITHIN).ok();
-    let failures = daemon
-        .as_ref()
-        .and_then(Flagged::of)
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    let daemon_state = match &daemon {
-        Some(_) => Some(service::DaemonState::Running),
-        None => machine.service.as_ref().and_then(service::state),
-    };
-    let daemon = daemon.map(|jobs| jobs.map(ShownJob::from));
-    let status = Status {
+    let daemon = client::jobs(&machine.socket, ANSWER_WITHIN)
+        .ok()
+        .map(|jobs| jobs.map(ShownJob::from));
+    Ok(Prose::new(Status {
         sample,
         disk,
         daemon,
-        daemon_state,
-    };
-    Ok(Prose::with_failures(status, failures))
+    }))
 }

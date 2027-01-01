@@ -18,12 +18,6 @@ pub enum Hold {
         /// The most jobs that run at once.
         max_jobs: usize,
     },
-    /// The job's lane runs all but one place, which stays open for the
-    /// other lane.
-    Lane {
-        /// The most jobs that one lane runs.
-        places: usize,
-    },
     /// The disk is critically short of free space.
     Disk {
         /// The disk's free bytes.
@@ -58,11 +52,6 @@ impl fmt::Display for Hold {
                     "the daemon already runs {max_jobs} jobs, its most at once"
                 )
             }
-            Self::Lane { places } => write!(
-                f,
-                "the job's lane already runs {places} {}, and the last place stays open for the other lane",
-                if *places == 1 { "job" } else { "jobs" }
-            ),
             Self::Disk {
                 free_bytes,
                 total_bytes,

@@ -5,15 +5,17 @@ description: Run builds, tests and other heavy jobs through deadband so a busy m
 
 # Running heavy jobs through deadband
 
-deadband starts a heavy job when the machine has CPU and memory headroom and
-queues it when it does not.
+deadband starts a heavy job when the machine has CPU, memory and disk
+headroom and queues it in FIFO order when it does not.
 
 ```sh
 deadband status
 deadband run --label <LABEL> -- cargo test
 deadband run --now -- cargo test
-deadband service install
 ```
+
+On macOS with Homebrew, start the background daemon with
+`brew services start deadband`.
 
 Start every build, test suite and other heavy job through `deadband run`.
 When deadband holds a job, wait for it, or push and let CI test. Keep to the

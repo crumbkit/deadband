@@ -2,17 +2,14 @@
 
 use std::io::{BufReader, ErrorKind};
 use std::path::Path;
-use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::{
-    Ago, Exit, Job, JobRecord, JobState, Jobs, LABEL_BYTES, Label, MAX_CWD, MAX_LINE, OutsideJobs,
-    Reply, Request, SHORT_BYTES, Short, StuckJob, StuckPeriod, Timeline, job_cwd, read_line,
-    write_line,
+    Ago, Exit, Job, JobRecord, JobState, Jobs, LABEL_BYTES, Label, MAX_CWD, MAX_LINE, Reply,
+    Request, SHORT_BYTES, Short, Timeline, job_cwd, read_line, write_line,
 };
-use crate::admit::{Hold, JobId, Lane, Threads};
-use crate::probe::ChildUsage;
+use crate::admit::{Hold, JobId, Threads};
 
 /// A job that the tests send.
 fn job() -> Job {
@@ -20,13 +17,10 @@ fn job() -> Job {
         label: Label::new("tests"),
         pid: 42,
         command: "cargo nextest run".to_owned(),
-        lane: Lane::Fast,
-        watched: false,
         cwd: None,
         workspace: None,
         short: None,
         id: None,
-        beats: false,
     }
 }
 
@@ -97,35 +91,33 @@ fn line<T: serde::Serialize>(message: &T) -> String {
 fn each_request_is_one_json_line() {
     assert_eq!(
         line(&Request::Ask(job())),
-        "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"lane\":\"fast\"}}\n"
+        "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\"}}\n"
     );
     assert_eq!(line(&Request::Status), "\"status\"\n");
     assert_eq!(
         line(&Request::Done {
             exit_code: Some(3),
             signal: None,
-            usage: None,
         }),
         "{\"done\":{\"exit_code\":3}}\n"
     );
 }
 
 #[test]
-fn a_seat_is_one_json_line_that_reads_back_as_itself() {
-    let seat = Request::Seat {
+fn a_now_request_is_one_json_line_that_reads_back_as_itself() {
+    let now = Request::Now {
         job: job(),
         threads: Threads::new(3),
-        ran: Ago::from_millis(1500),
     };
-    let text = line(&seat);
+    let text = line(&now);
     assert_eq!(
         text,
-        "{\"seat\":{\"job\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"lane\":\"fast\"},\"jobs\":3,\"ran_ms\":1500}}\n"
+        "{\"now\":{\"job\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\"},\"jobs\":3}}\n"
     );
     let mut reader = BufReader::new(text.as_bytes());
     assert_eq!(
         read_line::<Request>(&mut reader).expect("the line reads"),
-        Some(seat)
+        Some(now)
     );
 }
 
@@ -141,7 +133,6 @@ fn each_reply_is_one_json_line() {
         line(&Reply::Queued {
             ahead: 2,
             held: Some(Hold::Full { max_jobs: 1 }),
-            beats: false,
         }),
         "{\"queued\":{\"ahead\":2,\"held\":{\"hold\":\"full\",\"max_jobs\":1}}}\n"
     );
@@ -150,11 +141,6 @@ fn each_reply_is_one_json_line() {
         running: vec![job()],
         waiting: Vec::new(),
         held: None,
-        reclaim: None,
-        reclaiming: None,
-        stuck: Vec::new(),
-        busiest: None,
-        unreadable: false,
     });
     assert!(line(&jobs).starts_with("{\"jobs\":{\"max_jobs\":1,\"running\":[{"));
 }
@@ -165,7 +151,6 @@ fn read_line_reads_back_each_line_that_write_line_wrote() {
         + &line(&Request::Done {
             exit_code: None,
             signal: None,
-            usage: None,
         });
     let mut reader = BufReader::new(text.as_bytes());
     assert_eq!(
@@ -177,7 +162,6 @@ fn read_line_reads_back_each_line_that_write_line_wrote() {
         Some(Request::Done {
             exit_code: None,
             signal: None,
-            usage: None,
         })
     );
     assert_eq!(
@@ -203,8 +187,8 @@ fn a_job_line_whose_label_holds_a_newline_is_refused_as_malformed() {
 }
 
 #[test]
-fn a_seat_line_whose_label_holds_a_newline_is_refused_as_malformed() {
-    let text = "{\"seat\":{\"job\":{\"label\":\"x\\nrunning: forged (pid 1)\",\"pid\":42,\"command\":\"make\"},\"jobs\":3,\"ran_ms\":1500}}\n";
+fn a_now_line_whose_label_holds_a_newline_is_refused_as_malformed() {
+    let text = "{\"now\":{\"job\":{\"label\":\"x\\nrunning: forged (pid 1)\",\"pid\":42,\"command\":\"make\"},\"jobs\":3}}\n";
     let error = read_line::<Request>(&mut BufReader::new(text.as_bytes()))
         .expect_err("the line is refused");
     assert_eq!(error.kind(), ErrorKind::InvalidData);
@@ -213,14 +197,6 @@ fn a_seat_line_whose_label_holds_a_newline_is_refused_as_malformed() {
 #[test]
 fn an_ask_whose_job_is_an_array_with_a_newline_in_its_label_is_refused_as_malformed() {
     let text = "{\"ask\":[\"x\\nrunning: forged (pid 1)\",42,\"make\"]}\n";
-    let error = read_line::<Request>(&mut BufReader::new(text.as_bytes()))
-        .expect_err("the line is refused");
-    assert_eq!(error.kind(), ErrorKind::InvalidData);
-}
-
-#[test]
-fn a_seat_whose_job_is_an_array_with_a_newline_in_its_label_is_refused_as_malformed() {
-    let text = "{\"seat\":{\"job\":[\"x\\nrunning: forged (pid 1)\",42,\"make\"],\"jobs\":3,\"ran_ms\":1500}}\n";
     let error = read_line::<Request>(&mut BufReader::new(text.as_bytes()))
         .expect_err("the line is refused");
     assert_eq!(error.kind(), ErrorKind::InvalidData);
@@ -255,27 +231,17 @@ fn a_job_line_whose_label_holds_a_space_and_a_dash_is_read() {
 }
 
 #[test]
-fn a_jobs_reply_writes_its_ids_threads_and_quiet_seconds_as_the_same_json_numbers() {
+fn a_jobs_reply_writes_its_ids_as_json_numbers() {
     let id = Some(JobId::default());
     let jobs = Reply::Jobs(Jobs {
         max_jobs: 2,
         running: vec![Job { id, ..job() }],
         waiting: Vec::new(),
         held: None,
-        reclaim: None,
-        reclaiming: None,
-        stuck: vec![StuckJob {
-            id,
-            label: Label::new("tests"),
-            pid: 42,
-            quiet: Duration::from_secs(120),
-        }],
-        busiest: None,
-        unreadable: false,
     });
     assert_eq!(
         line(&jobs),
-        "{\"jobs\":{\"max_jobs\":2,\"running\":[{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"lane\":\"fast\",\"id\":0}],\"waiting\":[],\"held\":null,\"reclaim\":null,\"reclaiming\":null,\"stuck\":[{\"id\":0,\"label\":\"tests\",\"pid\":42,\"quiet_seconds\":120}],\"busiest\":null,\"unreadable\":false}}\n"
+        "{\"jobs\":{\"max_jobs\":2,\"running\":[{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"id\":0}],\"waiting\":[],\"held\":null}}\n"
     );
 }
 
@@ -305,16 +271,6 @@ fn read_line_accepts_a_line_of_exactly_the_limit() {
 }
 
 #[test]
-fn a_job_without_a_lane_waits_in_the_normal_lane() {
-    let line = "{\"ask\":{\"label\":\"a\",\"pid\":1,\"command\":\"a\"}}\n";
-    let mut reader = BufReader::new(line.as_bytes());
-    let Some(Request::Ask(job)) = read_line::<Request>(&mut reader).expect("the line reads") else {
-        panic!("the line is an ask");
-    };
-    assert_eq!(job.lane, Lane::Normal);
-}
-
-#[test]
 fn a_jobs_reply_from_a_daemon_that_sends_no_hold_reads_as_no_hold() {
     let text = "{\"jobs\":{\"max_jobs\":1,\"running\":[],\"waiting\":[]}}\n";
     let reply = read_line::<Reply>(&mut BufReader::new(text.as_bytes()))
@@ -332,58 +288,14 @@ fn a_timeline_request_is_one_json_line() {
 }
 
 #[test]
-fn each_line_that_an_older_client_sends_still_reads() {
-    let lines: [(&str, Request); 3] = [
-        (
-            "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"lane\":\"fast\"}}\n",
-            Request::Ask(job()),
-        ),
-        ("\"status\"\n", Request::Status),
-        (
-            "{\"done\":{\"exit_code\":3}}\n",
-            Request::Done {
-                exit_code: Some(3),
-                signal: None,
-                usage: None,
-            },
-        ),
-    ];
-    for (text, request) in lines {
-        let read = read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads");
-        assert_eq!(read, Some(request), "{text}");
-        assert_eq!(line(&read), text);
-    }
-}
-
-#[test]
 fn a_done_line_that_carries_a_signal_names_it() {
     assert_eq!(
         line(&Request::Done {
             exit_code: None,
             signal: Some(9),
-            usage: None,
         }),
         "{\"done\":{\"exit_code\":null,\"signal\":9}}\n"
     );
-}
-
-#[test]
-fn a_done_line_that_carries_usage_reads_back_as_itself() {
-    let done = Request::Done {
-        exit_code: Some(0),
-        signal: None,
-        usage: Some(ChildUsage {
-            cpu_ms: 1500,
-            peak_rss_bytes: 4096,
-        }),
-    };
-    let text = line(&done);
-    assert_eq!(
-        text,
-        "{\"done\":{\"exit_code\":0,\"usage\":{\"cpu_ms\":1500,\"peak_rss_bytes\":4096}}}\n"
-    );
-    let read = read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads");
-    assert_eq!(read, Some(done));
 }
 
 #[test]
@@ -396,16 +308,6 @@ fn a_job_with_a_working_directory_carries_it_and_reads_back_as_itself() {
     assert!(text.contains("\"cwd\":\"/work/repo\""), "{text}");
     let read = read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads");
     assert_eq!(read, Some(asked));
-}
-
-#[test]
-fn a_job_from_an_older_client_has_no_working_directory() {
-    let text = "{\"ask\":{\"label\":\"a\",\"pid\":1,\"command\":\"c\"}}\n";
-    let read = read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads");
-    let Some(Request::Ask(asked)) = read else {
-        panic!("the line is an ask");
-    };
-    assert_eq!(asked.cwd, None);
 }
 
 #[test]
@@ -422,21 +324,6 @@ fn a_long_working_directory_is_shortened_to_1_kib_on_a_character_boundary() {
     assert!(long.starts_with(&sent));
 }
 
-#[test]
-fn an_older_daemon_reads_a_done_line_that_carries_usage() {
-    let text = line(&Request::Done {
-        exit_code: None,
-        signal: None,
-        usage: Some(ChildUsage {
-            cpu_ms: 1,
-            peak_rss_bytes: 2,
-        }),
-    });
-    let read: Option<OlderRequest> =
-        read_line(&mut BufReader::new(text.as_bytes())).expect("the line reads");
-    assert_eq!(read, Some(OlderRequest::Done { exit_code: None }));
-}
-
 /// The request as a daemon that knows no `signal` field reads it.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -449,7 +336,6 @@ fn an_older_daemon_reads_a_done_line_that_carries_a_signal() {
     let text = line(&Request::Done {
         exit_code: None,
         signal: Some(9),
-        usage: None,
     });
     let read: Option<OlderRequest> =
         read_line(&mut BufReader::new(text.as_bytes())).expect("the line reads");
@@ -462,10 +348,8 @@ fn timeline() -> Timeline {
         label: Label::new(label),
         workspace: None,
         short: None,
-        lane: Lane::Normal,
         queued: Ago::from_millis(queued),
         state,
-        stuck: Vec::new(),
     };
     Timeline {
         up: Ago::from_millis(9),
@@ -497,11 +381,6 @@ fn timeline() -> Timeline {
         ],
         hidden: 0,
         held: Some(Hold::Full { max_jobs: 1 }),
-        busiest: None,
-        unreadable: false,
-        reclaimers: Vec::new(),
-        plan: None,
-        next_reclaim: None,
     }
 }
 
@@ -512,10 +391,10 @@ fn a_timeline_reply_is_one_json_line_that_reads_back() {
     assert_eq!(
         text,
         "{\"timeline\":{\"up\":9,\"jobs\":[\
-         {\"label\":\"a\",\"lane\":\"normal\",\"queued\":8,\"state\":{\"running\":{\"started\":7}}},\
-         {\"label\":\"b\",\"lane\":\"normal\",\"queued\":6,\"state\":\"waiting\"},\
-         {\"label\":\"c\",\"lane\":\"normal\",\"queued\":5,\"state\":{\"finished\":{\"started\":4,\"ended\":3,\"exit\":{\"signalled\":{\"signal\":9}}}}},\
-         {\"label\":\"d\",\"lane\":\"normal\",\"queued\":2,\"state\":{\"left\":{\"ended\":1}}}\
+         {\"label\":\"a\",\"queued\":8,\"state\":{\"running\":{\"started\":7}}},\
+         {\"label\":\"b\",\"queued\":6,\"state\":\"waiting\"},\
+         {\"label\":\"c\",\"queued\":5,\"state\":{\"finished\":{\"started\":4,\"ended\":3,\"exit\":{\"signalled\":{\"signal\":9}}}}},\
+         {\"label\":\"d\",\"queued\":2,\"state\":{\"left\":{\"ended\":1}}}\
          ],\"hidden\":0,\"held\":{\"hold\":\"full\",\"max_jobs\":1}}}\n"
     );
     assert_eq!(
@@ -532,7 +411,7 @@ fn a_timeline_row_with_a_workspace_and_a_short_command_reads_back() {
     let reply = Reply::Timeline(shown);
     let text = line(&reply);
     assert!(
-        text.contains(r#"{"label":"a","workspace":"triage","short":"cargo test","lane""#),
+        text.contains(r#"{"label":"a","workspace":"triage","short":"cargo test","queued""#),
         "{text}"
     );
     assert_eq!(
@@ -554,22 +433,14 @@ fn the_largest_timeline_reply_leaves_out_its_oldest_rows_until_it_fits_in_one_li
         label: Label::new(&"\"".repeat(LABEL_BYTES)),
         workspace: Some(Label::new(&"\"".repeat(LABEL_BYTES))),
         short: Some(Short::new(&format!("{name:a<width$}", width = SHORT_BYTES))),
-        lane: Lane::Normal,
         queued: Ago::from_millis(u64::MAX),
         state: JobState::Finished {
             started: Ago::from_millis(u64::MAX),
             ended: Ago::from_millis(u64::MAX),
             exit: Exit::Signalled { signal: i32::MIN },
         },
-        stuck: vec![
-            StuckPeriod {
-                since: Ago::from_millis(u64::MAX),
-                until: Some(Ago::from_millis(u64::MAX)),
-            };
-            4
-        ],
     };
-    let jobs: Vec<_> = (0..100).map(|n| row(&n.to_string())).collect();
+    let jobs: Vec<_> = (0..200).map(|n| row(&n.to_string())).collect();
     let fitted = Timeline {
         up: Ago::from_millis(u64::MAX),
         jobs: jobs.clone(),
@@ -578,18 +449,10 @@ fn the_largest_timeline_reply_leaves_out_its_oldest_rows_until_it_fits_in_one_li
             projected: f64::MAX,
             cores: usize::MAX,
         }),
-        busiest: Some(OutsideJobs::Busy {
-            name: "\"".repeat(LABEL_BYTES),
-            cpu_percent: u32::MAX,
-        }),
-        unreadable: true,
-        reclaimers: Vec::new(),
-        plan: None,
-        next_reclaim: None,
     }
     .fit();
     assert!(fitted.hidden > 0, "every row fits: {}", fitted.jobs.len());
-    assert_eq!(fitted.jobs.len() + fitted.hidden, 100);
+    assert_eq!(fitted.jobs.len() + fitted.hidden, 200);
     assert_eq!(fitted.jobs[..], jobs[..fitted.jobs.len()]);
     let reply = Reply::Timeline(fitted);
     let length = line(&reply).len();
@@ -648,67 +511,4 @@ fn an_age_counts_the_whole_milliseconds_between_two_instants() {
     let later = start + std::time::Duration::from_millis(1500);
     assert_eq!(Ago::between(start, later), Ago::from_millis(1500));
     assert_eq!(Ago::between(later, start), Ago::from_millis(0));
-}
-
-#[test]
-fn a_job_from_an_older_client_is_not_watched() {
-    let line = r#"{"label":"a","pid":1,"command":"b"}"#;
-    let job: Job = serde_json::from_str(line).expect("the job reads");
-    assert!(!job.watched);
-}
-
-#[test]
-fn a_watched_job_says_so_on_the_wire() {
-    let line = serde_json::to_string(&Job {
-        watched: true,
-        ..job()
-    })
-    .expect("a job serializes");
-    assert!(line.contains("\"watched\":true"), "{line}");
-}
-
-#[test]
-fn an_ask_for_beats_a_queued_reply_that_promises_them_and_a_beat_have_their_wire_form() {
-    let asked = line(&Request::Ask(Job {
-        beats: true,
-        ..job()
-    }));
-    assert!(asked.contains("\"beats\":true"), "{asked}");
-    assert_eq!(
-        line(&Reply::Queued {
-            ahead: 1,
-            held: None,
-            beats: true,
-        }),
-        "{\"queued\":{\"ahead\":1,\"held\":null,\"beats\":true}}\n"
-    );
-    assert_eq!(line(&Reply::Beat), "\"beat\"\n");
-    let read = read_line::<Reply>(&mut BufReader::new("\"beat\"\n".as_bytes())).expect("reads");
-    assert_eq!(read, Some(Reply::Beat));
-}
-
-#[test]
-fn a_stuck_notice_round_trips() {
-    let reply = Reply::Stuck {
-        quiet: Ago::from_millis(300_000),
-        again: false,
-        busiest: Some(OutsideJobs::Quiet),
-    };
-    let text = serde_json::to_string(&reply).expect("a reply serializes");
-    assert_eq!(serde_json::from_str::<Reply>(&text).expect("reads"), reply);
-}
-
-#[test]
-fn jobs_from_an_older_daemon_have_no_stuck_job() {
-    let line = r#"{"max_jobs":1,"running":[],"waiting":[]}"#;
-    let jobs: Jobs = serde_json::from_str(line).expect("the jobs read");
-    assert!(jobs.stuck.is_empty() && jobs.busiest.is_none() && !jobs.unreadable);
-}
-
-#[test]
-fn a_timeline_from_an_older_daemon_has_no_stuck_periods() {
-    let line = r#"{"up":5,"jobs":[{"label":"a","lane":"normal","queued":1,"state":"waiting"}],"hidden":0,"held":null}"#;
-    let timeline: Timeline = serde_json::from_str(line).expect("the timeline reads");
-    assert!(timeline.jobs[0].stuck.is_empty());
-    assert!(timeline.busiest.is_none() && !timeline.unreadable);
 }

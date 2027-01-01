@@ -9,11 +9,9 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 
 use self::row::{Columns, draw_row};
-use super::model::{Absence, Axis, Gate, Model, Phase, Reclaim};
-use crate::protocol::{Label, OutsideJobs};
+use super::model::{Absence, Axis, Gate, Model, Phase};
 
 mod graph;
-mod reclaim;
 mod row;
 #[cfg(test)]
 mod tests;
@@ -32,9 +30,7 @@ const VIOLET: Color = Color::Rgb(0xa8, 0x97, 0xf5);
 const INK: Color = Color::Rgb(0x06, 0x18, 0x1f);
 
 /// The columns right of the time axis: two for the end marks and the gap,
-/// and fourteen for the status. The longest status is `signal 64 999h`. A
-/// job that ran over 999 hours, or a client that reports a code or signal
-/// outside what the system can give, loses the end of its text at the edge.
+/// and fourteen for the status. The longest status is `signal 64 999h`.
 const RIGHT: u16 = 16;
 /// The first line of the rows.
 const ROWS_Y: u16 = 3;
@@ -100,17 +96,9 @@ pub(super) fn draw(buffer: &mut Buffer, model: &Model, now: Instant) {
     let width = columns - axis_x - RIGHT;
     let axis = Axis::new(width);
     let rows_end = lines - BOTTOM;
-    let note = activity_note(model);
-    let reclaim_note = reclaim::note(model, now);
-    let notes = usize::from(note.is_some()) + usize::from(reclaim_note.is_some());
-    let room = usize::from(rows_end - ROWS_Y).saturating_sub(notes);
-    let reclaim_rows = model.reclaim_rows(now, axis);
-    let section = match reclaim::height(&reclaim_rows) {
-        lines if room >= lines + reclaim::MIN_JOBS => lines,
-        _ => 0,
-    };
-    let rows = model.rows(now, axis, room - section);
-    header(buffer, model, &phase, rows.unseen, now);
+    let room = usize::from(rows_end - ROWS_Y);
+    let rows = model.rows(now, axis, room);
+    header(buffer, model, &phase, rows.unseen);
     axis_labels(buffer, axis, width, left);
     if let Phase::DaemonDown(absence) = phase {
         no_daemon(buffer, absence, rows_end);
@@ -118,19 +106,6 @@ pub(super) fn draw(buffer: &mut Buffer, model: &Model, now: Instant) {
         grid(buffer, axis, rows_end, axis_x);
         for (y, row) in (ROWS_Y..rows_end).zip(&rows.rows) {
             draw_row(buffer, y, row, width, left);
-        }
-        if section > 0 {
-            let first = ROWS_Y + u16::try_from(rows.rows.len()).unwrap_or(0);
-            reclaim::draw_section(buffer, first, &reclaim_rows, width, left);
-        }
-        let room = usize::from(columns - 2);
-        let mut line = rows_end - 1;
-        if let Some(pieces) = reclaim_note {
-            reclaim::put_pieces(buffer, 1, line, &pieces, room);
-            line -= 1;
-        }
-        if let Some((text, style)) = note {
-            put(buffer, 1, line, &fit(&text, room), style);
         }
     }
     put(
@@ -140,48 +115,10 @@ pub(super) fn draw(buffer: &mut Buffer, model: &Model, now: Instant) {
         &"─".repeat(usize::from(columns)),
         fg(LINE),
     );
-    let no_activity = rows.rows.iter().any(|row| !row.stuck.is_empty());
-    graph::draw(
-        buffer,
-        model,
-        now,
-        rows_end + 1,
-        (axis_x, width),
-        (no_activity, section > 0),
-    );
-    reason(buffer, model, &phase, lines - 2, now);
+    graph::draw(buffer, model, now, rows_end + 1, (axis_x, width));
+    reason(buffer, model, &phase, lines - 2);
     put(buffer, 1, lines - 1, "q", bold(TEAL));
     put(buffer, 3, lines - 1, "quit", fg(DIM));
-}
-
-/// Returns the line above the rule and its style: the count of stuck jobs
-/// with the busiest process outside the jobs, or that activity is unknown.
-fn activity_note(model: &Model) -> Option<(String, Style)> {
-    let count = model.stuck_count();
-    if count > 0 {
-        let jobs = if count == 1 {
-            "1 job shows no activity".to_owned()
-        } else {
-            format!("{count} jobs show no activity")
-        };
-        let hint = match model.busiest() {
-            Some(OutsideJobs::Busy { name, cpu_percent }) => {
-                let clean = OutsideJobs::Busy {
-                    name: Label::new(name).as_str().to_owned(),
-                    cpu_percent: *cpu_percent,
-                };
-                format!(" · {clean}")
-            }
-            Some(OutsideJobs::Quiet) | None => String::new(),
-        };
-        return Some((format!("{jobs}{hint}"), bold(RED)));
-    }
-    model.unreadable().then(|| {
-        (
-            "activity unknown: deadband could not read the jobs' processes".to_owned(),
-            fg(DIM),
-        )
-    })
 }
 
 /// Says what size the terminal has and what the view needs.
@@ -193,25 +130,18 @@ fn too_small(buffer: &mut Buffer, columns: u16, lines: u16) {
 }
 
 /// Returns the pill's text and colour.
-fn pill(model: &Model, phase: &Phase, now: Instant) -> (String, Color) {
+fn pill(model: &Model, phase: &Phase) -> (String, Color) {
     match phase {
         Phase::DaemonDown(Absence::NotRunning) => (" NO DAEMON ".to_owned(), DIM),
         Phase::DaemonDown(Absence::MaybeOlder) => (" OLDER DAEMON ".to_owned(), AMBER),
         Phase::Connecting(_) => (" CONNECTING ".to_owned(), DIM),
-        Phase::Live | Phase::Stale { .. } | Phase::TooSmall { .. } => {
-            let (held, color) = match model.held() {
-                None => ("OPEN".to_owned(), GREEN),
-                Some(hold) => {
-                    let (name, color) = gate_name(Gate::from(Some(hold)));
-                    (format!("HELD · {}", name.to_uppercase()), color)
-                }
-            };
-            match model.reclaim(now) {
-                Reclaim::Quiet => (format!(" {held} "), color),
-                Reclaim::Running { .. } => (format!(" {held} · RECLAIMING "), AMBER),
-                Reclaim::Failed { .. } => (format!(" {held} · RECLAIM FAILED "), RED),
+        Phase::Live | Phase::Stale { .. } | Phase::TooSmall { .. } => match model.held() {
+            None => (" OPEN ".to_owned(), GREEN),
+            Some(hold) => {
+                let (name, color) = gate_name(Gate::from(Some(hold)));
+                (format!(" HELD · {} ", name.to_uppercase()), color)
             }
-        }
+        },
     }
 }
 
@@ -251,19 +181,11 @@ fn subtitle(model: &Model, phase: &Phase, unseen: usize) -> String {
 }
 
 /// Draws the first line: the title, what the view knows, and the pill.
-fn header(buffer: &mut Buffer, model: &Model, phase: &Phase, unseen: usize, now: Instant) {
+fn header(buffer: &mut Buffer, model: &Model, phase: &Phase, unseen: usize) {
     put(buffer, 0, 0, " deadband ", bold(INK).bg(TEAL));
-    let (text, color) = pill(model, phase, now);
+    let (text, color) = pill(model, phase);
     let pill_x = buffer.area.width - 2 - u16::try_from(text.chars().count()).unwrap_or(0);
-    let count = model.stuck_count();
-    let stuck = (count > 0).then(|| format!(" {count} STUCK "));
-    let stuck_width = stuck.as_ref().map_or(0, |label| {
-        u16::try_from(label.chars().count()).unwrap_or(0) + 1
-    });
-    if let Some(label) = &stuck {
-        put(buffer, pill_x - stuck_width, 0, label, bold(INK).bg(RED));
-    }
-    let room = usize::from(pill_x.saturating_sub(12 + stuck_width));
+    let room = usize::from(pill_x.saturating_sub(12));
     put(
         buffer,
         11,
@@ -340,7 +262,7 @@ fn no_daemon(buffer: &mut Buffer, absence: Absence, rows_end: u16) {
 }
 
 /// Draws the line that says why jobs wait now.
-fn reason(buffer: &mut Buffer, model: &Model, phase: &Phase, y: u16, now: Instant) {
+fn reason(buffer: &mut Buffer, model: &Model, phase: &Phase, y: u16) {
     let Some(hold) = model
         .held()
         .filter(|_| !matches!(phase, Phase::DaemonDown(_)))
@@ -348,10 +270,7 @@ fn reason(buffer: &mut Buffer, model: &Model, phase: &Phase, y: u16, now: Instan
         return;
     };
     let room = usize::from(buffer.area.width - 2);
-    let suffix = reclaim::reason_suffix(model, now)
-        .map(|words| format!("; {words}"))
-        .unwrap_or_default();
-    let text = fit(&format!("waiting because: {hold}{suffix}"), room);
+    let text = fit(&format!("waiting because: {hold}"), room);
     put(
         buffer,
         1,

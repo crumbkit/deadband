@@ -4,7 +4,6 @@ use std::ops::Range;
 use std::time::Duration;
 
 use super::WINDOW;
-use crate::admit::Lane;
 use crate::name::shows_label;
 use crate::protocol::{Ago, Exit, JobRecord, JobState, Label, Short};
 
@@ -50,8 +49,6 @@ pub(in crate::tui) enum Status {
         /// How long the job ran.
         ran: Duration,
     },
-    /// The job has shown no activity for this long.
-    Stuck(Duration),
     /// The job's client left.
     Left {
         /// How long the job waited.
@@ -72,8 +69,6 @@ pub(in crate::tui) struct Row {
     pub(in crate::tui) shows_label: bool,
     /// The job's short command, or empty.
     pub(in crate::tui) short: String,
-    /// Whether the job is in the fast lane.
-    pub(in crate::tui) fast: bool,
     /// The columns where the job waited.
     pub(in crate::tui) waited: Range<u16>,
     /// The columns where the job ran.
@@ -83,8 +78,6 @@ pub(in crate::tui) struct Row {
     pub(in crate::tui) mark: Option<u16>,
     /// The text at the right.
     pub(in crate::tui) status: Status,
-    /// The columns of each period with no activity.
-    pub(in crate::tui) stuck: Vec<Range<u16>>,
 }
 
 /// The rows that fit on the screen.
@@ -148,22 +141,6 @@ pub(super) fn row(record: &JobRecord, elapsed: Duration, axis: Axis) -> Row {
             (waited, 0..0, mark(ended), status)
         }
     };
-    let stuck = record
-        .stuck
-        .iter()
-        .map(|period| {
-            let last = period.until.map_or_else(
-                || axis.column(Duration::ZERO),
-                |until| axis.column(age(until)) - 1,
-            );
-            axis.span(axis.column(age(period.since)), last)
-        })
-        .filter(|columns| !columns.is_empty())
-        .collect();
-    let status = match (status, record.stuck.last()) {
-        (Status::Running(_), Some(period)) if record.is_stuck() => Status::Stuck(age(period.since)),
-        (status, _) => status,
-    };
     let workspace = record.workspace.as_ref().map(Label::as_str);
     let short = record.short.as_ref().map(Short::as_str);
     Row {
@@ -171,11 +148,9 @@ pub(super) fn row(record: &JobRecord, elapsed: Duration, axis: Axis) -> Row {
         label: record.label.as_str().to_owned(),
         shows_label: shows_label(workspace, record.label.as_str(), short),
         short: short.unwrap_or_default().to_owned(),
-        fast: record.lane == Lane::Fast,
         waited,
         ran,
         mark,
         status,
-        stuck,
     }
 }

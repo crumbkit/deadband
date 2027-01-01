@@ -1,12 +1,6 @@
-//! End-to-end tests of the `deadband completion` commands and of the
-//! completion request that a shell makes. Each test runs the built binary
-//! with `HOME` and the XDG directories set to a temporary directory of its
-//! own, so no test writes into the real home directory.
-
-// clippy allows `expect` only in code under `cfg(test)`, and an integration
-// test's helper functions are not under it without this attribute.
-#![cfg(test)]
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
+//! End-to-end tests of `deadband completion print` and shell completion
+//! requests. Each test runs the built binary with `HOME` and XDG directories
+//! set to a temporary directory of its own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +10,6 @@ use std::process::{Command, Output};
 struct Home(PathBuf);
 
 impl Home {
-    /// Creates a home that only `name` uses.
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("db-compl-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
@@ -35,9 +28,6 @@ impl Drop for Home {
     }
 }
 
-/// Runs the built `deadband` binary with `args`, a cleared environment,
-/// `HOME` set to `home` and the XDG directories under it. `extra` adds
-/// environment variables to the run.
 fn deadband(home: &Home, args: &[&str], extra: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
@@ -51,8 +41,7 @@ fn deadband(home: &Home, args: &[&str], extra: &[(&str, &str)]) -> Output {
     for (name, value) in extra {
         command.env(name, value);
     }
-    let output = command.output();
-    output.expect("the binary starts")
+    command.output().expect("the binary starts")
 }
 
 fn stdout(output: &Output) -> String {

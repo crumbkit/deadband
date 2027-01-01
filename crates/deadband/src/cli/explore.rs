@@ -1,7 +1,7 @@
 //! The commands that describe deadband to an agent: `deadband commands
 //! list`, which lists the command tree with each command's arguments, and
 //! `deadband schemas list` and `deadband schemas show`, which serve the
-//! JSON Schema of each document deadband prints and of its config file.
+//! JSON Schema of each document deadband prints.
 
 use std::io::Write;
 
@@ -22,9 +22,9 @@ pub enum CommandsCommand {
 /// The commands of `deadband schemas`.
 #[derive(Debug, Subcommand)]
 pub enum SchemasCommand {
-    /// List the JSON documents that deadband prints and the files it reads.
+    /// List the JSON documents that deadband prints.
     List(SchemasList),
-    /// Print the JSON Schema of each document or file format.
+    /// Print the JSON Schema of each document.
     Show(SchemasShow),
 }
 

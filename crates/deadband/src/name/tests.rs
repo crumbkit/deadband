@@ -1,7 +1,9 @@
-//! Tests of the rule that names a job by its workspace and its label.
+//! Tests of the rule that names a job by its workspace and its label, finds
+//! a workspace marker, and extracts a short command.
 
-use super::{name, shows_label};
+use super::{WORKSPACE_MARKER, name, short_command, shows_label, workspace_of};
 use crate::protocol::{Label, Short};
+use crate::testing::TestHome;
 
 /// Returns the name of a job in `workspace`, labelled `label`, whose short
 /// command is `short`.
@@ -79,4 +81,35 @@ fn with_no_short_command_the_label_shows() {
 #[test]
 fn a_label_that_equals_the_workspace_is_named_once_even_with_no_short_command() {
     assert_eq!(named(Some("triage"), "triage", Some("")), "triage");
+}
+
+#[test]
+fn short_command_keeps_only_the_plain_program_name_and_skips_env_assignments() {
+    assert_eq!(short_command("/usr/bin/cargo test --workspace"), "cargo");
+    assert_eq!(short_command("env RUST_LOG=debug cargo nextest"), "cargo");
+    assert_eq!(
+        short_command("./wait-for-stack.sh secret"),
+        "wait-for-stack.sh"
+    );
+    assert_eq!(short_command("./Deploy.sh"), "");
+    assert_eq!(short_command(""), "");
+}
+
+#[test]
+fn workspace_of_finds_the_nearest_directory_with_a_regular_marker_file() {
+    let home = TestHome::new();
+    let ws = home.join("triage");
+    let nested = ws.join("crates/api");
+    std::fs::create_dir_all(&nested).expect("the directory is made");
+    std::fs::write(ws.join(WORKSPACE_MARKER), "").expect("the marker writes");
+    assert_eq!(workspace_of(&nested), Some(Label::new("triage")));
+    assert_eq!(workspace_of(std::path::Path::new("relative/path")), None);
+}
+
+#[test]
+fn workspace_of_ignores_a_directory_named_like_the_marker() {
+    let home = TestHome::new();
+    let ws = home.join("triage");
+    std::fs::create_dir_all(ws.join(WORKSPACE_MARKER)).expect("the directory is made");
+    assert_eq!(workspace_of(&ws), None);
 }

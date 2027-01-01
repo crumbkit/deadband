@@ -3,34 +3,35 @@
 //!
 //! Every failure to reach the daemon or to read its answer gives
 //! [`Admission::Open`], so the job starts at once and the caller says why
-//! in one line. Each exchange with the daemon has a deadline: the request's
-//! line and the first reply share one, and a queued job waits on a daemon
-//! that sends beats for at most [`BEAT_SILENCE`] between two lines.
+//! in one line. Each exchange with the daemon has a deadline for sending
+//! the request and reading the first reply. While a granted job runs, the
+//! client keeps the Unix socket connection open; closing it (or sending
+//! `Done`) tells the daemon the job finished.
 
 use std::fmt;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use rustix::process::getuid;
 
+use crate::admit::Threads;
 use crate::daemon::DirectoryFault;
 use crate::protocol::{Jobs, Reply, Request, Timeline, read_line, write_line};
 
 mod ask;
-mod lease;
 mod peer;
-mod seat;
 #[cfg(test)]
 mod tests;
 
+pub use self::ask::ask;
 #[cfg(test)]
-use self::ask::{Waits, ask_checked, ask_reasking};
-pub use self::ask::{ask, ask_noticed};
-pub use self::lease::{Lease, Notices};
+use self::ask::ask_checked;
+pub(crate) use self::ask::start;
 pub(crate) use self::peer::peer_uid;
-pub(crate) use self::seat::start;
 
 /// Reads the uid of the user who owns the process on the other end of a
 /// connection. The client replaces it in tests, which cannot start a daemon
@@ -41,20 +42,56 @@ pub(crate) type PeerUid = fn(&UnixStream) -> io::Result<u32>;
 /// first answer before it counts the daemon as not answering.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 
-/// How long a queued client keeps asking for a daemon after its connection
-/// closes. When no daemon answers in this time, the job starts at once.
-/// Each loss of a daemon that queued the job and then sent a beat starts
-/// this window again.
-pub const REASK_FOR: Duration = Duration::from_secs(5);
+/// A granted job's open Unix socket connection to the daemon.
+///
+/// The daemon counts the job as running until [`Lease::end`] or
+/// [`Lease::end_status`] sends `Done`, or this value is dropped and closes
+/// the connection.
+#[derive(Debug)]
+pub struct Lease {
+    /// The open connection to the daemon.
+    stream: UnixStream,
+    /// The threads the daemon gave the job.
+    threads: Threads,
+}
 
-/// How long a queued client whose daemon sends beats waits for any line
-/// before it counts the daemon as hung and starts its job. The daemon beats
-/// once per five 1-second samples, so this is three beat periods and one
-/// sample.
-pub const BEAT_SILENCE: Duration = Duration::from_secs(16);
+impl Lease {
+    /// Returns a lease holding `stream` with `threads` threads.
+    pub(super) const fn new(stream: UnixStream, threads: Threads) -> Self {
+        Self { stream, threads }
+    }
 
-/// How long a queued client pauses between two tries to reach a daemon.
-const REASK_EVERY: Duration = Duration::from_millis(100);
+    /// Returns the threads the daemon gave the job.
+    #[must_use]
+    pub const fn threads(&self) -> Threads {
+        self.threads
+    }
+
+    /// Tells the daemon that the job ended with `exit_code` and closes the
+    /// connection. A daemon that cannot be told sees the connection close,
+    /// which frees the job's place as well.
+    pub fn end(mut self, exit_code: Option<i32>) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code,
+                signal: None,
+            },
+        );
+    }
+
+    /// Tells the daemon how the job ended, the exit code or the signal, and
+    /// closes the connection, as [`Lease::end`] does.
+    pub fn end_status(mut self, status: ExitStatus) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code: status.code(),
+                signal: status.signal(),
+            },
+        );
+    }
+}
 
 /// The daemon's answer to a request to start a job.
 #[derive(Debug)]
@@ -102,12 +139,6 @@ pub enum Unasked {
         /// How long the client waited.
         waited: Duration,
     },
-    /// The daemon queued the job, promised beats, and then sent no line in
-    /// time.
-    Hung {
-        /// How long the client waited for a line.
-        waited: Duration,
-    },
     /// The daemon closed the connection before it granted the job.
     Closed,
     /// The daemon's answer was not one the client knows, or reading it
@@ -142,11 +173,6 @@ impl fmt::Display for Unasked {
             Self::Silent { waited } => write!(
                 f,
                 "the daemon did not answer within {} ms",
-                waited.as_millis()
-            ),
-            Self::Hung { waited } => write!(
-                f,
-                "the daemon queued the job and then sent nothing for {} ms",
                 waited.as_millis()
             ),
             Self::Closed => {
@@ -304,9 +330,9 @@ impl Write for Deadline {
 }
 
 /// Connects to the daemon at `path`, sends `request` and reads the first
-/// reply that is not a beat. The daemon must take the line and send that
-/// reply within `answer_within`. Returns the connection's reader, whose
-/// deadline the caller may move, and the reply.
+/// reply. The daemon must take the line and send that reply within
+/// `answer_within`. Returns the connection's reader, whose deadline the
+/// caller may move, and the reply.
 fn exchange(
     path: &Path,
     request: &Request,
@@ -322,14 +348,8 @@ fn exchange(
         },
         _ => Unasked::Closed,
     })?;
-    // A beat that another thread of the daemon wrote before its `Queued`
-    // reply is skipped.
-    loop {
-        match reply(&mut reader, answer_within)? {
-            Reply::Beat => {}
-            first => return Ok((reader, first)),
-        }
-    }
+    let first = reply(&mut reader, answer_within)?;
+    Ok((reader, first))
 }
 
 /// Sends `request` to the daemon at `path` and reads one reply, which must

@@ -5,32 +5,24 @@ use std::io::BufReader;
 use std::num::NonZeroUsize;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::Value;
-
 use super::{
     Log, Settings, Shared, State, Unbound, bind, default_max_jobs, lock, lock_path, serve,
 };
-use crate::admit::{GIB, Hold, JobId, Lane, Threads};
-use crate::history::FILE;
-use crate::history::tests::{Scratch, handled, lines_of, write_file};
-use crate::probe::{ChildUsage, Disk, Pressure, Probe, Sample, Unreadable};
-use crate::protocol::{
-    Ago, Job, JobState, Jobs, Label, Reply, Request, Short, read_line, write_line,
-};
+use crate::admit::{GIB, Hold, JobId, Threads};
+use crate::probe::{Disk, Pressure, Probe, Sample, Unreadable};
+use crate::protocol::{Job, Jobs, Label, Reply, Request, Short, read_line, write_line};
 use crate::testing::{TestSocket, socket_path};
 
-mod alive;
 mod private;
-mod reclaims;
 mod reply;
 mod shown;
 mod timeline;
-mod watch;
 
 /// Locks the daemon's state `shared`, which no test here has poisoned.
 fn held(shared: &Shared) -> std::sync::MutexGuard<'_, State> {
@@ -54,22 +46,13 @@ const CORES: usize = 16;
 
 /// A probe whose pressure and free disk the test sets. Its load is 1.
 #[derive(Clone)]
-struct Dial(Arc<AtomicU8>, Arc<AtomicBool>, Arc<Mutex<()>>);
+struct Dial(Arc<AtomicU8>, Arc<AtomicBool>);
 
 impl Dial {
     fn new(pressure: Pressure) -> Self {
-        let dial = Self(
-            Arc::new(AtomicU8::new(0)),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(Mutex::new(())),
-        );
+        let dial = Self(Arc::new(AtomicU8::new(0)), Arc::new(AtomicBool::new(false)));
         dial.set(pressure);
         dial
-    }
-
-    /// Blocks every sample of the machine until the returned guard drops.
-    fn stall(&self) -> std::sync::MutexGuard<'_, ()> {
-        crate::lock::take(&self.2)
     }
 
     /// Makes the disk's free space critically low, or not.
@@ -93,7 +76,6 @@ impl Dial {
 
 impl Probe for Dial {
     fn sample(&self) -> Result<Sample, Unreadable> {
-        drop(crate::lock::take(&self.2));
         let memory_pressure = match self.0.load(Ordering::SeqCst) {
             0 => Pressure::Normal,
             1 => Pressure::Warn,
@@ -124,36 +106,18 @@ impl Probe for Dial {
 /// Starts a daemon with `max_jobs` and `dial` on a new socket, and returns
 /// the socket and the daemon's log.
 fn start(max_jobs: usize, dial: &Dial) -> (TestSocket, Arc<Mutex<Vec<u8>>>) {
-    start_with(max_jobs, dial, |_| {})
-}
-
-/// Starts a daemon as [`start`] does, after `change` has changed its
-/// settings.
-fn start_with(
-    max_jobs: usize,
-    dial: &Dial,
-    change: impl FnOnce(&mut Settings),
-) -> (TestSocket, Arc<Mutex<Vec<u8>>>) {
     let path = socket_path();
     let bound = bind(&path).expect("the test socket binds");
     let written = Arc::new(Mutex::new(Vec::new()));
     let log: Log = written.clone();
-    let mut settings = Settings {
+    let settings = Settings {
         max_jobs: NonZeroUsize::new(max_jobs).expect("the test passes a positive maximum"),
         cores: NonZeroUsize::new(CORES),
         home: Some(std::env::temp_dir()),
-        priority_file: None,
         sample_every: SAMPLE_EVERY,
         first_line_within: FIRST_LINE_WITHIN,
-        reclaim: crate::reclaim::Config::default(),
-        watching: crate::daemon::Watching::default(),
-        history: None,
-        machine_every: Duration::from_secs(3600),
     };
-    change(&mut settings);
     let probe = dial.clone();
-    // The closure takes the whole `Bound`, so its lock lives as long as the
-    // daemon's thread.
     thread::spawn(move || {
         let bound = bound;
         serve(&bound, probe, settings, &log)
@@ -178,12 +142,8 @@ impl Client {
     }
 
     fn ask(path: &Path, label: &str) -> Self {
-        Self::ask_in(path, label, Lane::Normal)
-    }
-
-    fn ask_in(path: &Path, label: &str, lane: Lane) -> Self {
         let mut client = Self::connect(path);
-        client.send(&Request::Ask(Job { lane, ..job(label) }));
+        client.send(&Request::Ask(job(label)));
         client
     }
 
@@ -203,13 +163,10 @@ fn job(label: &str) -> Job {
         label: Label::new(label),
         pid: 7,
         command: format!("make {label}"),
-        lane: Lane::Normal,
-        watched: false,
         cwd: None,
         workspace: None,
         short: None,
         id: None,
-        beats: false,
     }
 }
 
@@ -238,30 +195,27 @@ fn queued(ahead: usize, max_jobs: usize) -> Reply {
     Reply::Queued {
         ahead,
         held: Some(Hold::Full { max_jobs }),
-        beats: false,
     }
 }
 
-/// The grant of a normal-lane job on a daemon of `max_jobs` jobs.
+/// The grant of a job on a daemon of `max_jobs` jobs.
 fn granted(max_jobs: usize) -> Reply {
     Reply::Granted {
         threads: Threads::new(CORES / max_jobs),
     }
 }
 
-/// Tells the daemon at `path` that the job `label` already runs.
-fn seat(path: &Path, label: &str, claimed: usize, ran_ms: u64) -> Client {
+/// Tells the daemon at `path` that the job `label` starts now.
+fn start_now_client(path: &Path, label: &str, claimed: usize) -> Client {
     let mut client = Client::connect(path);
-    client.send(&Request::Seat {
+    client.send(&Request::Now {
         job: job(label),
         threads: Threads::new(claimed),
-        ran: Ago::from_millis(ran_ms),
     });
     client
 }
 
-/// Asks the daemon until `count` jobs run. A seat has no reply, and each
-/// request is an observable round trip.
+/// Asks the daemon until `count` jobs run.
 fn until_running(path: &Path, count: usize) -> Jobs {
     let begun = std::time::Instant::now();
     loop {
@@ -273,83 +227,46 @@ fn until_running(path: &Path, count: usize) -> Jobs {
     }
 }
 
-/// Returns how long ago the running job `label` started, as the timeline
-/// says.
-fn started_ago(path: &Path, label: &str) -> Duration {
-    let mut client = Client::connect(path);
-    client.send(&Request::Timeline);
-    let Reply::Timeline(timeline) = client.reply() else {
-        panic!("the daemon did not answer with a timeline");
-    };
-    timeline
-        .jobs
-        .iter()
-        .find_map(|row| match row.state {
-            JobState::Running { started } if row.label.as_str() == label => {
-                Some(started.duration())
-            }
-            _ => None,
-        })
-        .expect("the timeline shows the job running")
-}
-
 #[test]
-fn a_seated_job_shows_in_status_and_a_new_job_waits_behind_it() {
+fn a_now_job_shows_in_status_and_a_new_job_waits_behind_it() {
     let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let _seated = seat(&path, "a", 16, 0);
+    let _running = start_now_client(&path, "a", 16);
     let listed = until_running(&path, 1);
     assert_eq!(listed.running, [shown_job("a", 0)]);
     assert_eq!(Client::ask(&path, "b").reply(), queued(0, 1));
 }
 
 #[test]
-fn a_seated_job_that_closes_its_connection_frees_its_place() {
+fn a_now_job_that_closes_its_connection_frees_its_place() {
     let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let seated = seat(&path, "a", 16, 0);
+    let running = start_now_client(&path, "a", 16);
     until_running(&path, 1);
     let mut waiting = Client::ask(&path, "b");
     assert_eq!(waiting.reply(), queued(0, 1));
-    drop(seated);
+    drop(running);
     assert_eq!(waiting.reply(), granted(1));
 }
 
 #[test]
-fn a_seated_job_that_says_it_ended_frees_its_place() {
+fn a_now_job_that_says_it_ended_frees_its_place() {
     let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let mut seated = seat(&path, "a", 16, 0);
+    let mut running = start_now_client(&path, "a", 16);
     until_running(&path, 1);
     let mut waiting = Client::ask(&path, "b");
     assert_eq!(waiting.reply(), queued(0, 1));
-    seated.send(&Request::Done {
+    running.send(&Request::Done {
         exit_code: Some(0),
         signal: None,
-        usage: None,
     });
     assert_eq!(waiting.reply(), granted(1));
 }
 
 #[test]
-fn a_seat_that_claims_huge_threads_counts_as_one_grant() {
+fn a_now_job_that_claims_huge_threads_counts_as_one_grant() {
     let (path, _) = start(2, &Dial::new(Pressure::Normal));
-    let _seated = seat(&path, "a", usize::MAX, 0);
+    let _running = start_now_client(&path, "a", usize::MAX);
     until_running(&path, 1);
     assert_eq!(Client::ask(&path, "b").reply(), granted(2));
-}
-
-#[test]
-fn a_seated_job_keeps_the_time_it_has_run() {
-    let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let _seated = seat(&path, "a", 1, 5000);
-    until_running(&path, 1);
-    assert!(started_ago(&path, "a") >= Duration::from_secs(5));
-}
-
-#[test]
-fn a_seat_that_claims_the_longest_time_counts_as_running_and_holds_its_place() {
-    let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let _seated = seat(&path, "a", 1, u64::MAX);
-    until_running(&path, 1);
-    assert_eq!(Client::ask(&path, "b").reply(), queued(0, 1));
 }
 
 #[test]
@@ -368,7 +285,6 @@ fn a_second_job_waits_until_the_first_job_says_it_ended() {
     first.send(&Request::Done {
         exit_code: Some(0),
         signal: None,
-        usage: None,
     });
     assert_eq!(second.reply(), granted(1));
 }
@@ -398,11 +314,6 @@ fn status_lists_the_running_and_the_waiting_jobs() {
             running: vec![shown_job("a", 0)],
             waiting: vec![shown_job("b", 1)],
             held: Some(Hold::Full { max_jobs: 1 }),
-            reclaim: None,
-            reclaiming: None,
-            stuck: Vec::new(),
-            busiest: None,
-            unreadable: false,
         }
     );
 }
@@ -417,14 +328,7 @@ fn a_job_waits_under_warn_pressure_and_starts_when_pressure_falls_to_normal() {
     let held = Some(Hold::Memory {
         pressure: Pressure::Warn,
     });
-    assert_eq!(
-        second.reply(),
-        Reply::Queued {
-            ahead: 0,
-            held,
-            beats: false
-        }
-    );
+    assert_eq!(second.reply(), Reply::Queued { ahead: 0, held });
     dial.set(Pressure::Normal);
     assert_eq!(second.reply(), granted(2));
 }
@@ -444,7 +348,6 @@ fn status_reports_the_hold_that_follows_the_machine_and_none_once_the_queue_drai
         Reply::Queued {
             ahead: 0,
             held: Some(memory),
-            beats: false
         }
     );
     assert_eq!(jobs(&path).held, Some(memory));
@@ -456,7 +359,6 @@ fn status_reports_the_hold_that_follows_the_machine_and_none_once_the_queue_drai
     first.send(&Request::Done {
         exit_code: Some(0),
         signal: None,
-        usage: None,
     });
     assert_eq!(third.reply(), granted(2));
     let drained = jobs(&path);
@@ -476,7 +378,6 @@ fn a_job_waits_while_free_disk_is_critically_low_even_when_nothing_runs_and_star
             Reply::Queued {
                 ahead: 0,
                 held: Some(Hold::Disk { .. }),
-                ..
             }
         ),
         "the low disk holds the first job"
@@ -491,85 +392,6 @@ fn a_second_job_starts_at_once_while_free_disk_is_ample() {
     let mut first = Client::ask(&path, "a");
     assert_eq!(first.reply(), granted(2));
     assert_eq!(Client::ask(&path, "b").reply(), granted(2));
-}
-
-#[test]
-fn a_fast_job_gets_one_more_thread_than_a_normal_job() {
-    let (path, _) = start(2, &Dial::new(Pressure::Normal));
-    assert_eq!(
-        Client::ask_in(&path, "a", Lane::Fast).reply(),
-        Reply::Granted {
-            threads: Threads::new(9)
-        }
-    );
-}
-
-#[test]
-fn with_an_active_priority_file_a_fast_job_takes_the_place_that_normal_jobs_leave_open() {
-    let file = std::env::temp_dir().join(format!("db-priority-{}", std::process::id()));
-    std::fs::write(&file, "urgent\n").expect("the file writes");
-    let path = socket_path();
-    let bound = bind(&path).expect("the test socket binds");
-    let mut settings = Settings::new(
-        NonZeroUsize::new(2).expect("positive"),
-        NonZeroUsize::new(CORES),
-        None,
-        Some(file.clone()),
-    );
-    settings.sample_every = SAMPLE_EVERY;
-    let log: Log = Arc::new(Mutex::new(Vec::new()));
-    let probe = Dial::new(Pressure::Normal);
-    thread::spawn(move || {
-        let bound = bound;
-        serve(&bound, probe, settings, &log)
-    });
-    let mut first = Client::ask(&path, "a");
-    assert_eq!(first.reply(), granted(2));
-    let mut second = Client::ask(&path, "b");
-    assert_eq!(
-        second.reply(),
-        Reply::Queued {
-            ahead: 0,
-            held: Some(Hold::Lane { places: 1 }),
-            beats: false
-        }
-    );
-    let mut fast = Client::ask_in(&path, "fast", Lane::Fast);
-    assert_eq!(
-        fast.reply(),
-        Reply::Granted {
-            threads: Threads::new(9)
-        }
-    );
-    let _ = std::fs::remove_file(&file);
-}
-
-#[test]
-fn a_waiting_fast_job_starts_before_a_normal_job_that_waited_longer() {
-    let (path, _) = start(1, &Dial::new(Pressure::Normal));
-    let mut first = Client::ask(&path, "a");
-    assert_eq!(first.reply(), granted(1));
-    let mut normal = Client::ask(&path, "normal");
-    assert_eq!(normal.reply(), queued(0, 1));
-    let mut fast = Client::ask_in(&path, "fast", Lane::Fast);
-    assert_eq!(fast.reply(), queued(0, 1));
-    first.send(&Request::Done {
-        exit_code: Some(0),
-        signal: None,
-        usage: None,
-    });
-    assert_eq!(
-        fast.reply(),
-        Reply::Granted {
-            threads: Threads::new(17)
-        }
-    );
-    fast.send(&Request::Done {
-        exit_code: Some(0),
-        signal: None,
-        usage: None,
-    });
-    assert_eq!(normal.reply(), granted(1));
 }
 
 #[test]
@@ -651,16 +473,12 @@ fn a_waiting_client_that_disconnects_leaves_the_queue_and_the_next_moves_up() {
     drop(second);
     let mut listed = jobs(&path);
     while listed.waiting.len() > 1 {
-        // The daemon removes the job when it reads the closed connection,
-        // which happens on its own thread; each status request is an
-        // observable round trip.
         listed = jobs(&path);
     }
     assert_eq!(listed.waiting, vec![shown_job("c", 2)]);
     first.send(&Request::Done {
         exit_code: Some(0),
         signal: None,
-        usage: None,
     });
     assert_eq!(third.reply(), granted(1));
 }
@@ -726,360 +544,80 @@ fn a_running_daemon_names_its_path_and_offers_no_next_step() {
     assert!(matches!(failure.recovery(), Recovery::None { .. }));
 }
 
-/// Starts a daemon of `max_jobs` jobs that records into `directory`.
-fn recording(max_jobs: usize, directory: &Path) -> (TestSocket, Arc<Mutex<Vec<u8>>>) {
-    start_with(max_jobs, &Dial::new(Pressure::Normal), |settings| {
-        settings.history = Some(directory.to_owned());
-    })
-}
+/// A probe that reads once and panics at every later sample.
+#[derive(Clone)]
+struct PanicsAfterOne(Arc<AtomicUsize>);
 
-/// Reads the lines of the history file in `directory` until `count` lines
-/// of `kind` are there. The writer works on its own thread and each read is
-/// an observable step.
-fn lines_until(directory: &Path, kind: &str, count: usize) -> Vec<Value> {
-    let begun = std::time::Instant::now();
-    loop {
-        let lines: Vec<Value> = lines_of(&directory.join(FILE))
-            .into_iter()
-            .filter(|line| line["type"] == kind)
-            .collect();
-        if lines.len() >= count {
-            return lines;
-        }
-        assert!(begun.elapsed() < REPLY_WITHIN, "{lines:?}");
+impl Probe for PanicsAfterOne {
+    fn sample(&self) -> Result<Sample, Unreadable> {
+        assert!(
+            self.0.fetch_add(1, Ordering::SeqCst) == 0,
+            "the test probe panics at its second sample"
+        );
+        Ok(Sample {
+            load_1m: 1.0,
+            memory_pressure: Pressure::Normal,
+            swap_used_bytes: 0,
+            swap_total_bytes: 0,
+        })
+    }
+
+    fn disk(&self, _path: &Path) -> std::io::Result<Disk> {
+        Err(std::io::Error::other("the test probe reads no disk"))
     }
 }
 
-/// Waits until the history writer of `directory` has handled `count`
-/// lines, written or lost. The writer works on its own thread and each
-/// count is an observable step.
-fn until_handled(directory: &Path, count: u64) {
-    let begun = std::time::Instant::now();
-    while handled(directory) < count {
-        assert!(
-            begun.elapsed() < REPLY_WITHIN,
-            "the writer handled {} of {count} lines",
-            handled(directory)
-        );
-    }
-}
-
-/// Returns the one job line of a job that ran and then met `end`.
-fn line_of_run(end: impl FnOnce(Client)) -> Value {
-    let scratch = Scratch::new();
-    let (path, _log) = recording(1, scratch.path());
-    let mut client = Client::ask(&path, "a");
-    assert_eq!(client.reply(), granted(1));
-    end(client);
-    lines_until(scratch.path(), "job", 1).remove(0)
-}
-
 #[test]
-fn a_job_that_exits_writes_one_line_with_each_field_of_its_run() {
-    let scratch = Scratch::new();
-    let (path, log) = recording(1, scratch.path());
-    let mut client = Client::ask(&path, "a");
-    assert_eq!(client.reply(), granted(1));
-    client.send(&Request::Done {
-        exit_code: Some(3),
-        signal: None,
-        usage: Some(ChildUsage {
-            cpu_ms: 120,
-            peak_rss_bytes: 4096,
-        }),
-    });
-    let line = lines_until(scratch.path(), "job", 1).remove(0);
-    assert_eq!(line["v"], 1);
-    assert_eq!(line["label"], "a");
-    assert_eq!(line["kind"], "make");
-    assert_eq!(line["seated"], false);
-    assert_eq!(line["lane"], "normal");
-    assert_eq!(line["threads"], CORES);
-    assert_eq!(line["ahead"], 0);
-    assert_eq!(line["exit"]["exited"]["code"], 3);
-    assert_eq!(line["child_cpu_ms"], 120);
-    assert_eq!(line["child_peak_rss_bytes"], 4096);
-    assert_eq!(line["load_at_start"], 1.0);
-    assert_eq!(line["load_mean"], 1.0);
-    assert_eq!(line["load_max"], 1.0);
-    assert_eq!(line["running_max"], 1);
-    assert_eq!(line["repo"], Value::Null);
-    assert_eq!(line["warm"], Value::Null);
-    let at = |name: &str| line[name].as_u64().expect("a time");
-    assert!(at("queued_at_ms") <= at("started_at_ms"), "{line}");
-    assert!(at("started_at_ms") <= at("ended_at_ms"), "{line}");
-    assert_eq!(lines_of(&scratch.path().join(FILE)).len(), 1);
-    assert!(crate::lock::take(&log).is_empty());
-}
-
-#[test]
-fn a_job_that_a_signal_ended_records_the_signal() {
-    let line = line_of_run(|mut client| {
-        client.send(&Request::Done {
-            exit_code: None,
-            signal: Some(15),
-            usage: None,
-        });
-    });
-    assert_eq!(line["exit"]["signalled"]["signal"], 15);
-    assert_eq!(line["child_cpu_ms"], Value::Null);
-}
-
-#[test]
-fn a_job_whose_client_closes_while_it_runs_is_recorded_as_lost_with_no_usage() {
-    let line = line_of_run(drop);
-    assert_eq!(line["exit"], "lost");
-    assert_eq!(line["child_cpu_ms"], Value::Null);
-    assert_eq!(line["child_peak_rss_bytes"], Value::Null);
-    assert!(line["started_at_ms"].is_u64(), "{line}");
-}
-
-#[test]
-fn a_job_that_leaves_before_it_runs_is_recorded_as_left_with_the_jobs_ahead_of_it() {
-    let scratch = Scratch::new();
-    let (path, _log) = recording(1, scratch.path());
-    let mut first = Client::ask(&path, "a");
-    assert_eq!(first.reply(), granted(1));
-    let mut second = Client::ask(&path, "b");
-    assert_eq!(second.reply(), queued(0, 1));
-    let mut third = Client::ask(&path, "c");
-    assert_eq!(third.reply(), queued(1, 1));
-    drop(third);
-    let line = lines_until(scratch.path(), "job", 1).remove(0);
-    assert_eq!(line["label"], "c");
-    assert_eq!(line["exit"], "left");
-    assert_eq!(line["ahead"], 1);
-    assert_eq!(line["started_at_ms"], Value::Null);
-    assert_eq!(line["threads"], Value::Null);
-    assert_eq!(line["load_mean"], Value::Null);
-}
-
-#[test]
-fn a_job_that_a_new_daemon_takes_over_is_recorded_as_seated_with_the_time_it_has_run() {
-    let scratch = Scratch::new();
-    let (path, _log) = recording(1, scratch.path());
-    let mut seated = seat(&path, "a", 16, 5000);
-    until_running(&path, 1);
-    seated.send(&Request::Done {
-        exit_code: Some(0),
-        signal: None,
-        usage: None,
-    });
-    let line = lines_until(scratch.path(), "job", 1).remove(0);
-    assert_eq!(line["seated"], true);
-    assert_eq!(line["exit"]["exited"]["code"], 0);
-    assert_eq!(line["threads"], CORES);
-    assert_eq!(line["load_at_start"], Value::Null);
-    assert_eq!(line["warm"], Value::Null);
-    assert_eq!(line["queued_at_ms"], line["started_at_ms"]);
-    let ended = line["ended_at_ms"].as_u64().expect("a time");
-    let queued = line["queued_at_ms"].as_u64().expect("a time");
-    assert!(ended - queued >= 5000, "{line}");
-}
-
-#[test]
-fn a_job_in_a_checkout_names_it_and_says_it_started_warm() {
-    let scratch = Scratch::new();
-    let history = scratch.path().join("history");
-    let root = scratch.path().join("repo");
-    std::fs::create_dir_all(root.join(".git")).expect("the directory is made");
-    std::fs::create_dir_all(root.join("target/debug")).expect("the directory is made");
-    let (path, _log) = start_with(1, &Dial::new(Pressure::Normal), |settings| {
-        settings.history = Some(history.clone());
-        settings.reclaim.warm_dirs = vec!["target".to_owned()];
-    });
-    let mut client = Client::connect(&path);
-    client.send(&Request::Ask(Job {
-        cwd: Some(root.display().to_string()),
-        ..job("a")
-    }));
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    let line = lines_until(&history, "job", 1).remove(0);
-    assert_eq!(line["repo"], "repo");
-    assert_eq!(line["checkout"], "repo");
-    assert_eq!(line["warm"], true);
-}
-
-/// Runs one job of `command` on a recording daemon whose `kind_tools` is
-/// `tools`, and returns the text of its job line.
-fn job_line_of(command: &str, tools: &[&str]) -> String {
-    let scratch = Scratch::new();
-    let history = scratch.path().join("history");
-    let (path, _log) = start_with(1, &Dial::new(Pressure::Normal), |settings| {
-        settings.history = Some(history.clone());
-        settings.reclaim.kind_tools = tools.iter().map(|&tool| tool.to_owned()).collect();
-    });
-    let mut client = Client::connect(&path);
-    client.send(&Request::Ask(Job {
-        command: command.to_owned(),
-        ..job("a")
-    }));
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    lines_until(&history, "job", 1).remove(0).to_string()
-}
-
-#[test]
-fn a_job_line_of_an_unlisted_script_holds_no_word_after_the_program() {
-    let line = job_line_of("./deploy.sh hunterpass", &[]);
-    assert!(!line.contains("hunterpass"), "{line}");
-    assert!(line.contains("\"kind\":\"deploy.sh\""), "{line}");
-}
-
-#[test]
-fn a_job_line_of_a_listed_script_keeps_the_word_after_the_program() {
-    let line = job_line_of("./deploy.sh hunterpass", &["deploy.sh"]);
-    assert!(line.contains("\"kind\":\"deploy.sh hunterpass\""), "{line}");
-}
-
-#[test]
-fn a_job_outside_git_on_a_daemon_with_warm_directories_has_no_warmth() {
-    let scratch = Scratch::new();
-    let history = scratch.path().join("history");
-    let outside = scratch.path().join("outside");
-    std::fs::create_dir_all(&outside).expect("the directory is made");
-    let (path, _log) = start_with(1, &Dial::new(Pressure::Normal), |settings| {
-        settings.history = Some(history.clone());
-        settings.reclaim.warm_dirs = vec!["target".to_owned()];
-    });
-    let mut client = Client::connect(&path);
-    client.send(&Request::Ask(Job {
-        cwd: Some(outside.display().to_string()),
-        ..job("a")
-    }));
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    let line = lines_until(&history, "job", 1).remove(0);
-    assert_eq!(line["repo"], Value::Null);
-    assert_eq!(line["warm"], Value::Null);
-}
-
-#[test]
-fn an_unwritable_history_still_admits_every_job_and_the_log_says_so_once() {
-    let scratch = Scratch::new();
-    let blocker = scratch.path().join("blocker");
-    write_file(&blocker, "").expect("the file writes");
-    let state = blocker.join("deadband");
-    let (path, log) = recording(1, &state);
-    let run = |label: &str| {
-        let mut client = Client::ask(&path, label);
-        assert_eq!(client.reply(), granted(1));
-        client.send(&Request::Done {
-            exit_code: Some(0),
-            signal: None,
-            usage: None,
-        });
-        until_running(&path, 0);
+fn a_daemon_stops_serving_when_its_socket_file_is_removed() {
+    let path = socket_path();
+    let bound = bind(&path).expect("the test socket binds");
+    let settings = Settings {
+        sample_every: SAMPLE_EVERY,
+        ..Settings::new(
+            NonZeroUsize::new(2).expect("two is positive"),
+            NonZeroUsize::new(CORES),
+            None,
+        )
     };
-    for label in ["a", "b", "c"] {
-        run(label);
-    }
-    // The writer works on its own thread, so the lines of `a`, `b` and `c`
-    // may still wait in its channel. The blocker goes only once the writer
-    // has handled all three, or one of them would be written in place of
-    // `d`.
-    until_handled(&state, 3);
-    std::fs::remove_file(&blocker).expect("the blocker goes");
-    run("d");
-    // The writer logs that it writes again after it has written the line,
-    // so the log is read once the writer has handled the line of `d`.
-    until_handled(&state, 4);
-    let lines: Vec<Value> = lines_of(&state.join(FILE))
-        .into_iter()
-        .filter(|line| line["type"] == "job")
-        .collect();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(lines[0]["label"], "d");
-    let text = String::from_utf8(crate::lock::take(&log).clone()).expect("UTF-8");
-    let said: Vec<&str> = text.lines().collect();
-    assert_eq!(said.len(), 2, "{text}");
-    assert!(said[0].contains("could not write job history"), "{text}");
-    assert!(said[1].contains("written again"), "{text}");
-}
-
-#[test]
-fn a_second_daemon_on_the_same_history_records_nothing_logs_one_line_and_admits_its_job() {
-    let scratch = Scratch::new();
-    let (first, first_log) = recording(1, scratch.path());
-    let mut client = Client::ask(&first, "a");
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    lines_until(scratch.path(), "job", 1);
-    let (second, second_log) = recording(1, scratch.path());
-    let begun = std::time::Instant::now();
-    let text = loop {
-        let text = String::from_utf8(crate::lock::take(&second_log).clone()).expect("UTF-8");
-        if !text.is_empty() {
-            break text;
-        }
-        assert!(
-            begun.elapsed() < REPLY_WITHIN,
-            "the second daemon's log stayed empty"
-        );
-    };
-    let mut client = Client::ask(&second, "b");
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    until_running(&second, 0);
-    let mut client = Client::ask(&first, "c");
-    assert_eq!(client.reply(), granted(1));
-    drop(client);
-    let labels: Vec<Value> = lines_until(scratch.path(), "job", 2)
-        .into_iter()
-        .map(|line| line["label"].clone())
-        .collect();
-    assert_eq!(labels, ["a", "c"]);
-    assert_eq!(text.lines().count(), 1, "{text}");
-    assert!(text.contains("another daemon"), "{text}");
-    assert!(crate::lock::take(&first_log).is_empty());
-}
-
-#[test]
-fn a_fast_job_records_only_the_fast_jobs_ahead_of_it() {
-    let scratch = Scratch::new();
-    let (path, _log) = recording(1, scratch.path());
-    let mut first = Client::ask(&path, "a");
-    assert_eq!(first.reply(), granted(1));
-    let mut normal = Client::ask(&path, "b");
-    assert_eq!(normal.reply(), queued(0, 1));
-    let mut fast = Client::ask_in(&path, "c", Lane::Fast);
-    assert_eq!(fast.reply(), queued(0, 1));
-    drop(fast);
-    let line = lines_until(scratch.path(), "job", 1).remove(0);
-    assert_eq!(line["label"], "c");
-    assert_eq!(line["lane"], "fast");
-    assert_eq!(line["ahead"], 0);
-}
-
-#[test]
-fn a_daemon_writes_a_machine_line_at_each_interval_with_the_queue_and_the_load() {
-    let scratch = Scratch::new();
-    let (path, _log) = start_with(1, &Dial::new(Pressure::Normal), |settings| {
-        settings.history = Some(scratch.path().to_owned());
-        settings.machine_every = Duration::from_millis(20);
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let (ended, ends) = mpsc::channel();
+    thread::spawn(move || {
+        let bound = bound;
+        let _ = ended.send(serve(&bound, Dial::new(Pressure::Normal), settings, &log));
     });
-    let mut client = Client::ask(&path, "a");
-    assert_eq!(client.reply(), granted(1));
-    let _waiting = Client::ask(&path, "b");
-    let begun = std::time::Instant::now();
-    let line = loop {
-        let lines = lines_until(scratch.path(), "machine", 1);
-        if let Some(line) = lines.into_iter().find(|line| line["waiting"] == 1) {
-            break line;
-        }
-        assert!(
-            begun.elapsed() < REPLY_WITHIN,
-            "no line shows a waiting job"
-        );
+    let _ = jobs(&path);
+    std::fs::remove_file(&*path).expect("the socket file is removed");
+    let error = ends
+        .recv_timeout(REPLY_WITHIN)
+        .expect("the daemon stops serving");
+    assert!(error.to_string().contains("socket"), "{error}");
+}
+
+#[test]
+fn a_daemon_stops_serving_when_its_sampler_panics() {
+    let path = socket_path();
+    let bound = bind(&path).expect("the test socket binds");
+    let settings = Settings {
+        sample_every: SAMPLE_EVERY,
+        ..Settings::new(
+            NonZeroUsize::new(2).expect("two is positive"),
+            NonZeroUsize::new(CORES),
+            None,
+        )
     };
-    assert_eq!(line["v"], 1);
-    assert_eq!(line["load_1m"], 1.0);
-    assert_eq!(line["pressure"], "normal");
-    assert_eq!(line["running"], 1);
-    assert_eq!(line["max_jobs"], 1);
-    assert_eq!(line["cores"], CORES);
-    assert_eq!(line["dropped"], 0);
-    assert!(line["at_ms"].is_u64(), "{line}");
-    assert_eq!(line["held"]["hold"], "full", "{line}");
+    let log: Log = Arc::new(Mutex::new(Vec::new()));
+    let (ended, ends) = mpsc::channel();
+    thread::spawn(move || {
+        let bound = bound;
+        let _ = ended.send(serve(
+            &bound,
+            PanicsAfterOne(Arc::new(AtomicUsize::new(0))),
+            settings,
+            &log,
+        ));
+    });
+    let error = ends
+        .recv_timeout(REPLY_WITHIN)
+        .expect("the daemon stops serving");
+    assert!(error.to_string().contains("sampler"), "{error}");
 }

@@ -2,57 +2,55 @@
 //! disk that holds the home directory, and starts waiting jobs as
 //! [`admit`](crate::admit) allows.
 //!
-//! The daemon runs one thread that samples the probe every
-//! [`SAMPLE_EVERY`], one thread per connection, and one thread in
-//! the `watch` module that flags jobs with no activity. Each thread that changes
-//! the queue or the pressure starts every job that the admission rule then
-//! lets start, under the one lock that guards the queue, and writes
+//! The daemon runs one thread that samples the probe every [`SAMPLE_EVERY`]
+//! and one thread per connection. Each thread that changes the queue or the
+//! pressure starts every job that the admission rule then lets start, under
+//! the one lock that guards the queue, and writes
 //! [`Reply::Granted`](crate::protocol::Reply::Granted) to that job's client
 //! after it releases the lock, as the `reply` module describes. The daemon
 //! never starts, stops or signals a job; each client runs its own job.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Write};
-use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use self::alive::{Ending, age, passing, unstarted, wait_for_connection};
-use self::reading::{priority_active, read_machine};
-use self::reclaims::{Reclaims, start_reclaim};
+use crumbkit_durable::PathLock;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
+
+use self::reading::read_machine;
 use self::reply::deliver;
 use self::timeline::Ended;
-use crate::admit::{Hold, JobId, Limits, Queue, Reading, disk_critical};
-use crate::history::{Arrival, Recorder, Tally};
+use crate::admit::{Limits, Queue, Reading};
+use crate::file_id::FileId;
 use crate::lock::Poisoned;
-use crate::probe::{Pressure, Probe};
+use crate::probe::Probe;
 use crate::protocol::Job;
-use crate::reclaim::{Reclaimed, Resource, Watch};
 use crate::spawn;
 
-mod alive;
 mod bind;
 mod reading;
-mod reclaims;
 mod reply;
 mod seat;
 mod settings;
 #[cfg(test)]
 mod tests;
 mod timeline;
-mod watch;
 
+pub(crate) use self::bind::private_directory;
 #[cfg(test)]
 pub(crate) use self::bind::refusal_as;
 pub use self::bind::{
     Bound, DAEMON_RUNNING, DirectoryFault, SOCKET_DIRECTORY, SOCKET_UNUSABLE, Unbound, bind,
     lock_path, raise_descriptor_limit,
 };
-pub(crate) use self::bind::{make_state_dir, private_directory};
-pub use self::settings::{Settings, Watching, default_max_jobs};
+pub use self::settings::{Settings, default_max_jobs};
 
 /// How often the daemon samples the probe.
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(1);
@@ -70,6 +68,10 @@ pub const FIRST_LINE_WITHIN: Duration = Duration::from_secs(2);
 /// spin a core.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+/// How many samples pass between two checks of the socket and lock files,
+/// which is once a minute at the default sampling interval.
+const CHECK_EVERY_SAMPLES: u32 = 60;
+
 /// Where the daemon writes its log lines, which several threads share.
 pub type Log = Arc<Mutex<dyn Write + Send>>;
 
@@ -83,11 +85,6 @@ struct Waiter {
     stream: Arc<UnixStream>,
     /// When the job asked to start.
     queued: Instant,
-    /// What the history line needs from the job's arrival, or `None` when
-    /// the daemon records no job.
-    arrival: Option<Arrival>,
-    /// How many jobs were ahead of it when it asked.
-    ahead: usize,
 }
 
 /// What the threads of the daemon share.
@@ -96,55 +93,23 @@ struct State {
     queue: Queue<Waiter>,
     /// The latest reading of the machine, or `None` when the probe failed.
     reading: Option<Reading>,
-    /// When the sampler stored `reading`.
-    read_at: Instant,
-    /// Whether the log has said that the reading went stale.
-    stale_noted: bool,
-    /// Whether the priority file held an entry at the latest reading.
-    reserve_lanes: bool,
     /// How the daemon admits jobs.
     settings: Settings,
-    /// When the daemon last reclaimed and whether a reclaim runs.
-    watch: Watch,
-    /// The last reclaim, for `deadband status`.
-    reclaimed: Option<Reclaimed>,
-    /// The reclaims of the last ten minutes, for `deadband top`.
-    reclaims: Reclaims,
     /// When the daemon started.
     up: Instant,
     /// The jobs that have ended, the oldest first.
     ended: VecDeque<Ended>,
-    /// What the daemon knows of the watched jobs.
-    stuck: watch::Watched,
-    /// The handle on the writer of the history file, or `None` when the
-    /// daemon records no job.
-    recorder: Option<Recorder>,
-    /// The machine's figures across each running job's run.
-    tallies: HashMap<JobId, Tally>,
-    /// When the daemon last wrote a machine line.
-    machine_at: Instant,
 }
 
 impl State {
     /// Returns the state of a daemon that starts now and has no job.
-    fn new(settings: Settings, reading: Option<Reading>, reserve_lanes: bool) -> Self {
-        let now = std::time::Instant::now();
+    fn new(settings: Settings, reading: Option<Reading>) -> Self {
         Self {
             queue: Queue::default(),
             reading,
-            read_at: now,
-            stale_noted: false,
-            reserve_lanes,
             settings,
-            watch: Watch::default(),
-            reclaimed: None,
-            reclaims: Reclaims::default(),
-            up: now,
+            up: std::time::Instant::now(),
             ended: VecDeque::new(),
-            stuck: watch::Watched::default(),
-            recorder: None,
-            tallies: HashMap::new(),
-            machine_at: now,
         }
     }
 
@@ -153,34 +118,7 @@ impl State {
         Limits {
             max_jobs: self.settings.max_jobs,
             cores: self.settings.cores,
-            reserve_lanes: self.reserve_lanes,
         }
-    }
-
-    /// Notes that the reclaim that began did not run, so the rule rests
-    /// the resource and the history shows nothing of it.
-    fn skip_reclaim(&mut self) {
-        self.watch.skipped(std::time::Instant::now());
-        self.reclaims.finish();
-    }
-
-    /// Feeds the latest reading and hold to the reclaim rule, and returns
-    /// what to reclaim now. Memory counts as short while pressure is above
-    /// normal or a job waits for memory.
-    fn reclaim_now(&mut self) -> Option<Resource> {
-        let reading = self.reading.as_ref();
-        let memory_short = reading.is_some_and(|reading| reading.pressure != Pressure::Normal)
-            || matches!(self.queue.held(), Some(Hold::Memory { .. }));
-        let disk_short = reading
-            .and_then(|reading| reading.disk)
-            .is_some_and(|disk| disk_critical(&disk));
-        let now = std::time::Instant::now();
-        let resource = self
-            .watch
-            .observe(&self.settings.reclaim, memory_short, disk_short, now)?;
-        self.reclaims
-            .begin(resource.need(&self.settings.reclaim), now);
-        Some(resource)
     }
 }
 
@@ -202,13 +140,12 @@ pub fn note(log: &Log, line: fmt::Arguments<'_>) {
 
 /// Serves clients on the listener of `bound` until accepting a connection
 /// fails in a way that another try cannot fix, the socket file at the
-/// listener's path or the lock file that `bound` holds is gone or replaced, the sampler panics, a
-/// thread panicked while it held the state lock, or the operating
-/// system refuses the sampler's, the watchdog's or a connection's thread,
-/// and returns the reason as an error. It samples `probe` every
+/// listener's path or the lock file that `bound` holds is gone or replaced,
+/// the sampler panics, a thread panicked while it held the state lock, or
+/// the operating system refuses the sampler's or a connection's thread, and
+/// returns the reason as an error. It samples `probe` every
 /// `settings.sample_every`, and checks the socket file and the lock file
-/// once every 60 samples. The caller ends its process then, so
-/// that launchd starts a new daemon and the clients start their jobs at once.
+/// once every 60 samples.
 ///
 /// A failed accept that can pass, such as running out of descriptors or a
 /// client that gave up while it connected, is logged, and the daemon
@@ -221,38 +158,19 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
 ) -> io::Error {
     let listener = &bound.listener;
     let reading = read_machine(&probe, &settings, log, None);
-    let reserve_lanes = priority_active(settings.priority_file.as_deref());
-    let recorder = settings
-        .history
-        .clone()
-        .and_then(|directory| Recorder::start(directory, log));
     let every = settings.sample_every;
-    let mut state = State::new(settings, reading, reserve_lanes);
-    state.recorder = recorder;
-    let shared: Shared = Arc::new(Mutex::new(state));
+    let shared: Shared = Arc::new(Mutex::new(State::new(settings, reading)));
     // The sampler stops when `serve` returns and drops `_stop`.
     let (_stop, stopped) = mpsc::channel::<()>();
     let sampler = Arc::clone(&shared);
     let sampler_log = Arc::clone(log);
-    let (_watching, watch_stopped) = mpsc::channel::<()>();
-    let _on_stuck = watch::start(&shared, probe.clone(), watch_stopped, log);
     let (reason, ends) = mpsc::channel::<String>();
-    let watchdog_ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason.clone());
-    let ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason).trimming(log);
+    let ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason);
     let sampling = spawn::thread("deadband-sampler", move || {
         sample(&sampler, &probe, &stopped, &sampler_log, ending);
     });
     if let Err(error) = sampling {
         return unstarted("sampler", &error);
-    }
-    let (_aging, aged) = mpsc::channel::<()>();
-    let watchdog = Arc::clone(&shared);
-    let watchdog_log = Arc::clone(log);
-    let aging = spawn::thread("deadband-age", move || {
-        age(&watchdog, &aged, &watchdog_log, watchdog_ending);
-    });
-    if let Err(error) = aging {
-        return unstarted("watchdog", &error);
     }
     if let Err(error) = listener.set_nonblocking(true) {
         return error;
@@ -301,9 +219,6 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
 /// says the daemon should stop. A panic here drops `ending`, and a
 /// poisoned state lock sends its reason, and either tells the accept loop
 /// to stop.
-///
-/// The probe has no event to wait on, so the sampler polls it. The wait
-/// is a timed receive on the daemon's stop channel.
 fn sample(
     shared: &Shared,
     probe: &impl Probe,
@@ -324,31 +239,149 @@ fn sample(
             return ending.poisoned();
         };
         let reading = read_machine(probe, &settings, log, Some(before));
-        let reserve_lanes = priority_active(settings.priority_file.as_deref());
         let Ok(mut state) = lock(shared) else {
             return ending.poisoned();
         };
         state.reading = reading;
-        state.read_at = std::time::Instant::now();
-        state.stale_noted = false;
-        state.reserve_lanes = reserve_lanes;
-        state.observe();
         let replies = state.grant();
-        state.write_machine(std::time::Instant::now());
-        let reclaim = state.reclaim_now().map(|resource| {
-            let config = state.settings.reclaim.clone();
-            let lock_directory = state.settings.history.clone();
-            (
-                config,
-                lock_directory,
-                resource,
-                state.watch.quiet(resource),
-            )
-        });
         drop(state);
         deliver(shared, replies);
-        if let Some((config, lock_directory, resource, quiet)) = reclaim {
-            start_reclaim(shared, config, lock_directory, resource, quiet, log);
+    }
+}
+
+/// Returns why the daemon stops when the operating system refused to start
+/// its `what` thread, which `serve` returns as its error.
+fn unstarted(what: &str, error: &io::Error) -> io::Error {
+    io::Error::other(format!(
+        "the {what} thread could not start: {error}, so the daemon stops serving"
+    ))
+}
+
+/// Reports whether a failed accept can pass, so another try may succeed.
+fn passing(error: &io::Error) -> bool {
+    [
+        Errno::MFILE,
+        Errno::NFILE,
+        Errno::NOBUFS,
+        Errno::NOMEM,
+        Errno::CONNABORTED,
+        Errno::INTR,
+        Errno::AGAIN,
+        Errno::PROTO,
+    ]
+    .contains(&Errno::from_io_error(error).unwrap_or(Errno::INVAL))
+}
+
+/// Waits until `listener` has a connection to accept or `within` passes,
+/// and reports whether accepting can proceed. A wait that fails reports
+/// `true`, so the caller accepts and meets the failure there.
+fn wait_for_connection(listener: &UnixListener, within: Duration) -> bool {
+    let timeout = Timespec {
+        tv_sec: i64::try_from(within.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(within.subsec_nanos()),
+    };
+    let mut fds = [PollFd::new(listener, PollFlags::IN)];
+    poll(&mut fds, Some(&timeout)).map_or(true, |ready| ready > 0)
+}
+
+/// The daemon's socket file, named by its device and inode.
+#[derive(Debug)]
+struct HeldFile {
+    /// The file's path.
+    path: PathBuf,
+    /// The file's identity when the daemon named it.
+    id: FileId,
+}
+
+impl HeldFile {
+    /// Names the file that `listener` is bound to, or returns `None` when
+    /// the socket has no path or its file cannot be read.
+    fn of(listener: &UnixListener) -> Option<Self> {
+        let path = listener.local_addr().ok()?.as_pathname()?.to_owned();
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        Some(Self {
+            path,
+            id: FileId::from(&metadata),
+        })
+    }
+
+    /// Reports whether the path no longer names this file. A file that
+    /// cannot be read for another reason counts as still there.
+    fn gone(&self) -> bool {
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) => !self.id.is(&metadata),
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        }
+    }
+}
+
+/// What the sampler tells the accept loop when the daemon should stop.
+#[derive(Debug)]
+struct Ending {
+    /// The daemon's socket file, or `None` when it has no path to check.
+    socket: Option<HeldFile>,
+    /// The lock on the file next to the socket that keeps a second daemon
+    /// off it, or `None` when the daemon took no lock.
+    lock: Option<Arc<PathLock>>,
+    /// The samples since the last check of the socket file.
+    since_check: u32,
+    /// Where the reason for stopping goes.
+    reason: Sender<String>,
+}
+
+impl Ending {
+    /// Returns the ending for the daemon that serves `listener` and holds
+    /// `lock`.
+    fn new(listener: &UnixListener, lock: Option<Arc<PathLock>>, reason: Sender<String>) -> Self {
+        Self {
+            socket: HeldFile::of(listener),
+            lock,
+            since_check: 0,
+            reason,
+        }
+    }
+
+    /// Counts one sample, and once every [`CHECK_EVERY_SAMPLES`] checks the
+    /// socket file and the lock file.
+    fn tick(&mut self) -> bool {
+        self.since_check += 1;
+        if self.since_check < CHECK_EVERY_SAMPLES {
+            return false;
+        }
+        self.since_check = 0;
+        let gone = if self.socket.as_ref().is_some_and(HeldFile::gone) {
+            "socket file"
+        } else if self
+            .lock
+            .as_deref()
+            .is_some_and(|lock| lock.still_current().is_ok_and(|current| !current))
+        {
+            "lock file"
+        } else {
+            return false;
+        };
+        let _ = self.reason.send(format!(
+            "the {gone} is gone or replaced, so the daemon stops serving"
+        ));
+        true
+    }
+
+    /// Sends the reason when a thread panicked while it held the state lock.
+    fn poisoned(&self) {
+        let _ = self.reason.send(format!(
+            "the daemon's state lock is poisoned: {Poisoned}, so the daemon stops serving"
+        ));
+    }
+}
+
+impl Drop for Ending {
+    /// Sends the reason when the sampler panics, so the daemon stops and
+    /// its clients start their jobs at once.
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self
+                .reason
+                .send("the sampler panicked, so the daemon stops serving".to_owned());
         }
     }
 }

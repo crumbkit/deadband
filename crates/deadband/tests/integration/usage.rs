@@ -1,29 +1,19 @@
 //! Tests of deadband's usage log through the built binary: one run leaves
-//! one line, no value that the caller typed reaches the log, the four
-//! `self` commands read it, `DEADBAND_USAGE_LOG=off` turns it off, and the
-//! log stays within its size limit (crumbkit's KIT-8, KIT-USE-1 and
-//! KIT-USE-2).
-#![cfg(test)]
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
+//! one line, no value that the caller typed reaches the log,
+//! `DEADBAND_USAGE_LOG=off` turns it off, and the log stays within its size
+//! limit.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The word that each test types wherever a caller types a value. No line
-/// of the log may hold it.
 const PLANTED: &str = "PLANTED";
 
-/// A state directory of the test's own, which `XDG_STATE_HOME` names.
-/// Dropping it removes the directory, the socket path the test named and
-/// the configuration directory.
 struct State {
-    /// The directory that holds `deadband/usage.jsonl`.
     root: PathBuf,
 }
 
 impl State {
-    /// Returns an empty state directory that only `name` uses.
     fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("db-usage-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -31,17 +21,14 @@ impl State {
         Self { root }
     }
 
-    /// The directory that deadband keeps its usage log in.
     fn directory(&self) -> PathBuf {
         self.root.join("deadband")
     }
 
-    /// The usage log's file.
     fn log(&self) -> PathBuf {
         self.directory().join("usage.jsonl")
     }
 
-    /// Returns each line of the usage log.
     fn lines(&self) -> Vec<String> {
         std::fs::read_to_string(self.log())
             .expect("the usage log reads")
@@ -50,9 +37,6 @@ impl State {
             .collect()
     }
 
-    /// Returns a `deadband` command that writes its usage log here, asks
-    /// no daemon and reads no configuration of the person who runs the
-    /// test.
     fn deadband(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
         command
@@ -66,7 +50,6 @@ impl State {
         command
     }
 
-    /// Runs `deadband` with `args` and returns its output.
     fn run(&self, args: &[&str]) -> Output {
         self.deadband(args).output().expect("deadband runs")
     }
@@ -78,7 +61,6 @@ impl Drop for State {
     }
 }
 
-/// Returns the command path that the log's line records.
 fn command_of(line: &str) -> String {
     let record: serde_json::Value = serde_json::from_str(line).expect("each line is JSON");
     record
@@ -101,16 +83,6 @@ fn one_run_leaves_exactly_one_line() {
     );
 }
 
-/// The variables that each planted run sets to a value no line may hold:
-/// an unrelated variable, the session id a coding agent gives, TRACESTATE,
-/// a program-name variable that the log refuses because it is upper case,
-/// and a malformed TRACEPARENT.
-///
-/// Two fields copy an environment value on purpose, and these plants stay
-/// out of both: `program` holds DEADBAND_PROGRAM only when it is a valid
-/// program name (1 to 32 lower-case letters, digits, `-` and `_`), and
-/// `trace` and `parent` hold the trace id and parent span id of a valid
-/// TRACEPARENT.
 const PLANTED_VARIABLES: [(&str, &str); 5] = [
     ("DEADBAND_TEST_UNRELATED", PLANTED),
     ("CLAUDE_CODE_SESSION_ID", PLANTED),
@@ -119,10 +91,6 @@ const PLANTED_VARIABLES: [(&str, &str); 5] = [
     ("TRACEPARENT", PLANTED),
 ];
 
-/// Runs `deadband` with `args` from a working directory named PLANTED, with
-/// each of [`PLANTED_VARIABLES`] set, and returns its output. The home
-/// folder and the folders that `completion install` and `skills install`
-/// write to are in the test's state directory.
 fn planted(state: &State, args: &[&str]) -> Output {
     let directory = state.root.join(PLANTED);
     std::fs::create_dir_all(&directory).expect("the working directory is made");
@@ -139,10 +107,6 @@ fn planted(state: &State, args: &[&str]) -> Output {
     command.output().expect("deadband runs")
 }
 
-/// Returns each command of deadband, as the words after `deadband`, with
-/// each of its flags that takes a value, as `commands list` lists them.
-/// A global flag that the root lists, such as `--fields`, counts for every
-/// command.
 fn value_flags(state: &State) -> Vec<(Vec<String>, String)> {
     let output = state.run(&[
         "commands",
@@ -186,16 +150,11 @@ fn value_flags(state: &State) -> Vec<(Vec<String>, String)> {
     pairs
 }
 
-/// Returns the words that `deadband <command> --<flag>=PLANTED` needs after
-/// the plant, so that the run ends at once and changes nothing outside the
-/// test: `run` gets a job that does nothing, `daemon` a refused
-/// `--max-jobs`, and the service commands `--dry-run`.
 fn companions(words: &[String], flag: &str) -> Vec<&'static str> {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["run"] => vec!["--", "true"],
         ["daemon"] if flag != "--max-jobs" => vec!["--max-jobs=0"],
-        ["service", "install" | "uninstall"] => vec!["--dry-run"],
         _ => Vec::new(),
     }
 }
@@ -228,8 +187,6 @@ fn every_flag_that_takes_a_value_keeps_a_planted_flag_equals_value_out_of_the_lo
 #[test]
 fn values_planted_in_the_arguments_the_environment_and_after_run_dashes_never_reach_the_log() {
     let state = State::new("planted");
-    // `deadband run`'s job reads the environment, and its words are values
-    // the caller typed, so none of them may reach the line.
     let job = ["--", "sh", "-c", "echo \"$0\"", PLANTED];
     let separate: Vec<&str> = ["run", "--label", PLANTED].into_iter().chain(job).collect();
     let joined: Vec<&str> = ["run", "--label=PLANTED"].into_iter().chain(job).collect();
@@ -254,8 +211,6 @@ fn values_planted_in_the_arguments_the_environment_and_after_run_dashes_never_re
     }
 }
 
-/// Returns each command of deadband, as the words after `deadband`, that
-/// takes a positional word before any `--`, as `commands list` lists it.
 fn positional_commands(state: &State) -> Vec<Vec<String>> {
     let output = state.run(&[
         "commands",
@@ -288,8 +243,6 @@ fn positional_commands(state: &State) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Writes an executable script whose path holds PLANTED, which prints its
-/// arguments, and returns its path.
 fn planted_program(state: &State) -> String {
     use std::os::unix::fs::PermissionsExt as _;
     let directory = state.root.join(PLANTED);
@@ -317,9 +270,6 @@ fn planted_positional_words_run_words_and_unknown_names_never_reach_the_log() {
             words
         })
         .collect();
-    // Every word after `run --` is planted: the program's path, which a
-    // folder named PLANTED holds, and each of its arguments, and a program
-    // that is not found.
     for job in [
         vec![program, PLANTED.to_owned(), format!("--{PLANTED}=x")],
         vec![format!("{PLANTED}-missing"), PLANTED.to_owned()],
@@ -334,8 +284,6 @@ fn planted_positional_words_run_words_and_unknown_names_never_reach_the_log() {
     }
     for unknown in [
         &[PLANTED][..],
-        &["self", PLANTED],
-        &["service", PLANTED],
         &["status", "--PLANTED"],
         &["commands", "list", "--PLANTED=PLANTED"],
         &["run", "--PLANTED", "--", "true"],
@@ -347,7 +295,6 @@ fn planted_positional_words_run_words_and_unknown_names_never_reach_the_log() {
         let _ = planted(&state, &args);
     }
     let lines = state.lines();
-    // The listing that found the commands is the first line.
     assert_eq!(lines.len(), runs.len() + 1, "{runs:?}: {lines:?}");
     for line in &lines {
         assert!(!line.contains(PLANTED), "{line}");
@@ -370,8 +317,6 @@ fn the_off_switch_creates_no_directory() {
     );
 }
 
-/// Fills `log` with whole lines of about 1 KiB until it holds more than
-/// `bytes`.
 fn fill(log: &Path, bytes: usize) {
     std::fs::create_dir_all(log.parent().expect("a directory")).expect("the directory is made");
     let line = format!(
@@ -395,8 +340,6 @@ fn a_log_past_10_mb_keeps_its_newest_5_mb_after_the_next_run() {
     let size = std::fs::metadata(state.log())
         .expect("the log is there")
         .len();
-    // The trim keeps the newest whole lines that fit in 5 MB, and this
-    // run's line of at most 1 KiB may follow them.
     assert!(size <= 5_000_000 + 1024, "{size}");
     let lines = state.lines();
     assert_eq!(command_of(lines.last().expect("a line")), "commands list");

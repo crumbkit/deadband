@@ -1,11 +1,6 @@
-//! End-to-end test that a command reached through the binary, which calls
-//! `deadband::cli::run`, prints what the same command prints through
-//! `deadband::cli::run_to`.
-
-// clippy allows `expect` only in code under `cfg(test)`, and an integration
-// test's helper functions are not under it without this attribute.
-#![cfg(test)]
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
+//! End-to-end test that a command reached through the binary prints what
+//! the same command prints through `deadband::cli::run_to`, and that the
+//! library exposes `deadband::NAME`.
 
 use std::num::NonZeroUsize;
 use std::process::Command;
@@ -15,6 +10,11 @@ use crumbkit::Sink;
 use deadband::cli::{Machine, run_to};
 use deadband::environment::Environment;
 use deadband::probe::System;
+
+#[test]
+fn the_library_names_itself_deadband() {
+    assert_eq!(deadband::NAME, "deadband");
+}
 
 #[test]
 fn schemas_list_prints_the_same_document_through_run_and_run_to() {
@@ -35,7 +35,6 @@ fn schemas_list_prints_the_same_document_through_run_and_run_to() {
         log: Arc::new(Mutex::new(Vec::new())),
         cores: NonZeroUsize::new(4),
         environment: Environment::default(),
-        service: None,
     };
     let mut out = Vec::new();
     let mut err = Vec::new();

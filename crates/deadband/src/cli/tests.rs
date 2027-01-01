@@ -5,7 +5,6 @@ use std::io::{BufReader, Write};
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -16,20 +15,14 @@ use super::{
     Cli, EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, Machine, TOOL, dispatch,
     run_to,
 };
-use crate::admit::{GIB, Hold, JobId, Lane, Threads};
+use crate::admit::{GIB, Hold, Threads};
 use crate::daemon::{Log, Settings, bind, serve};
 use crate::environment::Environment;
 use crate::probe::{Disk, Pressure, Probe, Sample, Unreadable};
-use crate::probe::{ProcessUse, TreeUnreadable};
 use crate::protocol::{
-    Exit, Job, JobState, Jobs, Label, OutsideJobs, Reply, Request, Short, StuckJob, read_line,
-    write_line,
+    Exit, Job, JobState, Jobs, Label, Reply, Request, Short, read_line, write_line,
 };
-use crate::reclaim::Reclaiming;
-use crate::testing::{TestSocket, socket_path};
-
-mod reclaim;
-mod service;
+use crate::testing::{TestHome, TestSocket, socket_path};
 
 /// How long a test waits for a reply that it expects.
 const REPLY_WITHIN: Duration = Duration::from_secs(10);
@@ -108,7 +101,6 @@ impl<P: Probe + Clone + Send + 'static> Test<P> {
                 home: Some(PathBuf::from("/Users/test")),
                 ..Environment::default()
             },
-            service: None,
         };
         Self {
             machine,
@@ -124,11 +116,9 @@ impl<P: Probe + Clone + Send + 'static> Test<P> {
         let probe = self.machine.probe.clone();
         let log = Arc::clone(&self.machine.log);
         let max_jobs = NonZeroUsize::new(max_jobs).expect("positive");
-        // The closure takes the whole `Bound`, so its lock lives as long as
-        // the daemon's thread.
         thread::spawn(move || {
             let bound = bound;
-            let settings = Settings::new(max_jobs, NonZeroUsize::new(4), None, None);
+            let settings = Settings::new(max_jobs, NonZeroUsize::new(4), None);
             serve(&bound, probe, settings, &log)
         });
     }
@@ -166,13 +156,10 @@ fn ask(socket: &Path, label: &str) -> (UnixStream, Reply) {
         label: Label::new(label),
         pid: 5,
         command: format!("make {label}"),
-        lane: Lane::Normal,
-        watched: false,
         cwd: None,
         workspace: None,
         short: None,
         id: None,
-        beats: false,
     };
     write_line(&mut stream, &Request::Ask(job)).expect("the request writes");
     let mut reader = BufReader::new(stream.try_clone().expect("the stream clones"));
@@ -393,8 +380,6 @@ fn run_with_a_daemon_runs_the_command_and_frees_its_place_when_it_ends() {
     let (code, _, err) = test.run(&["run", "--label", "first", "--", "true"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(test.log(), "");
-    // The daemon frees the place on its own thread once it reads the end;
-    // each status request is an observable round trip.
     let mut listed = crate::client::jobs(&test.machine.socket, REPLY_WITHIN);
     while listed
         .as_ref()
@@ -436,62 +421,6 @@ fn run_without_a_daemon_still_caps_the_jobs_threads_at_the_default_share() {
     let script = "test \"$CARGO_BUILD_JOBS\" = 4 && test \"$NEXTEST_TEST_THREADS\" = 4 \
          && test \"$MAKEFLAGS\" = -j4";
     let (code, _, err) = test.run(&["run", "--", "sh", "-c", script]);
-    assert_eq!(code, 0, "{err}{}", test.log());
-}
-
-#[test]
-fn run_in_the_fast_lane_gives_the_job_one_more_thread() {
-    let test = Test::new(Fixed);
-    test.start_daemon(2);
-    let script = checks_parallelism(3);
-    let (code, _, err) = test.run(&["run", "--lane", "fast", "--", "sh", "-c", &script]);
-    assert_eq!(code, 0, "{err}{}", test.log());
-}
-
-/// A directory in the temporary directory that holds a priority file with
-/// `words`, removed when the test ends.
-struct Config(PathBuf);
-
-impl Config {
-    fn with(words: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let directory = std::env::temp_dir().join(format!("db-config-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("the directory is made");
-        std::fs::write(directory.join("priority"), words).expect("the file writes");
-        Self(directory)
-    }
-}
-
-impl Drop for Config {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-#[test]
-fn run_takes_the_fast_lane_when_its_label_is_in_the_priority_file() {
-    let mut test = Test::new(Fixed);
-    let config = Config::with("urgent\n");
-    test.machine.environment.config = Some(config.0.clone());
-    test.start_daemon(2);
-    let script = checks_parallelism(3);
-    let args = ["run", "--label", "urgent", "--", "sh", "-c", &script];
-    let (code, _, err) = test.run(&args);
-    assert_eq!(code, 0, "{err}{}", test.log());
-}
-
-#[test]
-fn run_with_lane_normal_stays_in_the_normal_lane_whatever_the_priority_file_says() {
-    let mut test = Test::new(Fixed);
-    let config = Config::with("urgent\n");
-    test.machine.environment.config = Some(config.0.clone());
-    test.start_daemon(2);
-    let script = checks_parallelism(2);
-    let args = [
-        "run", "--label", "urgent", "--lane", "normal", "--", "sh", "-c", &script,
-    ];
-    let (code, _, err) = test.run(&args);
     assert_eq!(code, 0, "{err}{}", test.log());
 }
 
@@ -543,7 +472,6 @@ fn run_says_in_one_line_why_its_job_waits() {
     thread::scope(|scope| {
         let waiting = scope.spawn(|| test.run(&["run", "--", "true"]));
         let mut listed = crate::client::jobs(&test.machine.socket, REPLY_WITHIN);
-        // Each status request is an observable round trip to the daemon.
         while listed.as_ref().map_or(true, |jobs| jobs.waiting.is_empty()) {
             listed = crate::client::jobs(&test.machine.socket, REPLY_WITHIN);
         }
@@ -562,8 +490,6 @@ struct Release<'a>(&'a std::path::Path);
 
 impl Drop for Release<'_> {
     fn drop(&mut self) {
-        // A panic here during another one would abort the tests. A job whose
-        // file is missing shows as a test that does not end.
         let _ = std::fs::write(self.0, "");
     }
 }
@@ -579,8 +505,8 @@ fn run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_
             threads: Threads::new(4)
         }
     );
-    let config = Config::with("");
-    let go = config.0.join("go");
+    let scratch = TestHome::new();
+    let go = scratch.path().join("go");
     let script = format!(
         "test \"$DEADBAND_HELD\" = 1 && until [ -e '{}' ]; do sleep 0.05; done",
         go.display()
@@ -590,10 +516,7 @@ fn run_with_now_runs_its_job_while_the_only_place_is_held_and_the_daemon_counts_
     ];
     thread::scope(|scope| {
         let job = scope.spawn(|| test.run(&args));
-        // The scope waits for the job, so a failed assertion must end it too.
         let release = Release(&go);
-        // The place stays held, so the job is counted only because it never
-        // waited for it.
         let jobs = loop {
             let jobs = crate::client::jobs(&test.machine.socket, REPLY_WITHIN).expect("the jobs");
             assert!(jobs.waiting.is_empty(), "{jobs:?}");
@@ -703,7 +626,7 @@ fn daemon_exits_4_with_socket_unusable_when_a_file_that_is_not_a_socket_holds_it
 fn daemon_exits_4_with_socket_directory_when_the_directory_it_owns_lets_others_in() {
     use std::os::unix::fs::PermissionsExt;
 
-    let scratch = crate::history::tests::Scratch::new();
+    let scratch = TestHome::new();
     let directory = scratch.path().join("deadband");
     std::fs::create_dir(&directory).expect("the directory is made");
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o777))
@@ -716,11 +639,7 @@ fn daemon_exits_4_with_socket_directory_when_the_directory_it_owns_lets_others_i
         log: test.machine.log.clone(),
         cores: test.machine.cores,
         environment: test.machine.environment.clone(),
-        service: None,
     };
-    // A daemon that wrongly accepted the directory would serve for ever, so
-    // the command runs in a thread and the test waits for its end with a
-    // bound that turns that hang into a failure.
     let (ended, ending) = std::sync::mpsc::channel();
     thread::spawn(move || {
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -742,7 +661,7 @@ fn daemon_exits_4_with_socket_directory_when_the_directory_it_owns_lets_others_i
 
 #[test]
 fn daemon_goes_on_to_the_socket_when_the_directory_it_owns_is_private() {
-    let scratch = crate::history::tests::Scratch::new();
+    let scratch = TestHome::new();
     let directory = scratch.path().join("deadband");
     let mut test = Test::new(Fixed);
     test.start_daemon(1);
@@ -764,67 +683,6 @@ fn top_with_json_refuses_with_not_a_terminal_and_names_status() {
         "{printed}"
     );
     assert!(printed.contains("deadband status"), "{printed}");
-}
-
-/// A probe whose job trees never change.
-#[derive(Clone)]
-struct QuietTree;
-
-impl Probe for QuietTree {
-    fn sample(&self) -> Result<Sample, Unreadable> {
-        Fixed.sample()
-    }
-
-    fn disk(&self, path: &Path) -> std::io::Result<Disk> {
-        Fixed.disk(path)
-    }
-
-    fn tree(&self, root: u32) -> Result<Vec<ProcessUse>, TreeUnreadable> {
-        Ok(vec![ProcessUse {
-            pid: root,
-            cpu: Duration::ZERO,
-            disk_bytes: 0,
-        }])
-    }
-}
-
-/// Starts a daemon on `test`'s socket that flags a quiet job within
-/// milliseconds.
-fn start_watching(test: &Test<QuietTree>) {
-    let bound = bind(&test.machine.socket).expect("the test socket binds");
-    let probe = test.machine.probe.clone();
-    let log = Arc::clone(&test.machine.log);
-    thread::spawn(move || {
-        let bound = bound;
-        let mut settings = Settings::new(NonZeroUsize::MIN, NonZeroUsize::new(4), None, None);
-        settings.reclaim.stuck.after = Some(Duration::from_millis(30));
-        settings.watching.every = Duration::from_millis(5);
-        settings.watching.census = crate::job::CommandLine::of(&["/bin/sh", "-c", "exit 1"]);
-        serve(&bound, probe, settings, &log)
-    });
-    while !test.machine.socket.exists() {
-        thread::yield_now();
-    }
-}
-
-#[test]
-fn a_job_flagged_stuck_still_runs_to_its_own_exit_code() {
-    let test = Test::new(QuietTree);
-    start_watching(&test);
-    let (code, _, _) = test.run(&["run", "--", "sh", "-c", "sleep 1; exit 7"]);
-    assert_eq!(code, 7);
-    let log = test.log();
-    assert!(log.contains("the job has shown no CPU use"), "{log}");
-    assert!(log.contains("deadband leaves it running"), "{log}");
-}
-
-#[test]
-fn a_job_that_ends_before_the_limit_is_not_flagged_and_keeps_its_exit_code() {
-    let test = Test::new(QuietTree);
-    start_watching(&test);
-    let (code, _, _) = test.run(&["run", "--", "sh", "-c", "exit 7"]);
-    assert_eq!(code, 7);
-    assert!(!test.log().contains("no CPU use"), "{}", test.log());
 }
 
 /// Listens on `test`'s socket and answers one status request with `jobs`.
@@ -872,13 +730,10 @@ fn listed(label: &str, pid: u32) -> Job {
         label: Label::new(label),
         pid,
         command: format!("make {label}"),
-        lane: Lane::Normal,
-        watched: true,
         cwd: None,
         workspace: None,
         short: None,
         id: None,
-        beats: false,
     }
 }
 
@@ -933,67 +788,6 @@ fn status_names_each_job_by_workspace_and_label_and_ends_with_its_short_command(
 }
 
 #[test]
-fn status_names_a_stuck_job_as_its_running_line_does() {
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            stuck: vec![StuckJob {
-                id: None,
-                label: Label::new("api-tests"),
-                pid: 22,
-                quiet: Duration::from_secs(120),
-            }],
-            ..shown_jobs()
-        },
-    );
-    let (_, out, _) = test.run(&["status"]);
-    assert!(
-        out.contains("\nstuck: triage · api-tests (pid 22): no CPU"),
-        "{out}"
-    );
-}
-
-#[test]
-fn status_shows_a_stuck_job_against_its_own_running_line_when_two_jobs_share_a_pid() {
-    let mut next = JobId::default();
-    let (first, second) = (next.take(), next.take());
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            running: vec![
-                Job {
-                    id: Some(first),
-                    ..shown("first", 7, Some("triage"), "cargo build")
-                },
-                Job {
-                    id: Some(second),
-                    ..shown("second", 7, Some("docs"), "cargo doc")
-                },
-            ],
-            waiting: Vec::new(),
-            stuck: vec![StuckJob {
-                id: Some(second),
-                label: Label::new("second"),
-                pid: 7,
-                quiet: Duration::from_secs(120),
-            }],
-            ..shown_jobs()
-        },
-    );
-    let (_, out, _) = test.run(&["status"]);
-    assert!(
-        out.contains(
-            "\nstuck: docs · second (pid 7): no CPU, new process or disk use for 2m\n\
-             running: docs · second (pid 7): cargo doc\n\
-             running: triage · first (pid 7): cargo build"
-        ),
-        "{out}"
-    );
-}
-
-#[test]
 fn status_with_json_gives_each_job_its_workspace_and_short_command_and_no_command_line() {
     let test = Test::new(Fixed);
     answer_status(&test, shown_jobs());
@@ -1008,8 +802,6 @@ fn status_with_json_gives_each_job_its_workspace_and_short_command_and_no_comman
             "workspace": "triage",
             "short": "cargo nextest run",
             "pid": 22,
-            "lane": "normal",
-            "watched": true,
         })
     );
     assert!(!out.contains("s3cr3t"), "{out}");
@@ -1033,97 +825,13 @@ fn running_jobs() -> Jobs {
         running: vec![listed("first", 11), listed("second", 22)],
         waiting: Vec::new(),
         held: None,
-        reclaim: None,
-        reclaiming: None,
-        stuck: Vec::new(),
-        busiest: None,
-        unreadable: false,
     }
 }
 
 const STATUS_TOP: &str = "load: 4.25 (1-minute average)\ndisk: 500 GiB free of 1000 GiB (50%)\nmemory pressure: normal\nswap: 11605 MiB used of 13312 MiB\n";
 
 #[test]
-fn status_lists_a_stuck_job_first_and_exits_1() {
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            stuck: vec![StuckJob {
-                id: None,
-                label: Label::new("second"),
-                pid: 22,
-                quiet: Duration::from_secs(46 * 60),
-            }],
-            busiest: Some(OutsideJobs::Busy {
-                name: "syspolicyd".to_owned(),
-                cpu_percent: 470,
-            }),
-            ..running_jobs()
-        },
-    );
-    let (code, out, err) = test.run(&["status"]);
-    assert_eq!(code, 1);
-    assert_eq!(
-        out,
-        format!(
-            "{STATUS_TOP}daemon: 2 running, 0 waiting, at most 4 at once\nstuck: second (pid 22): no CPU, new process or disk use for 46m\nbusiest process outside the jobs: syspolicyd at 470% CPU\nrunning: second (pid 22): make second\nrunning: first (pid 11): make first\n"
-        )
-    );
-    assert!(err.contains("1 job shows no activity"), "{err}");
-    assert_eq!(
-        err.lines()
-            .filter(|line| line.contains("no activity"))
-            .count(),
-        1,
-        "{err}"
-    );
-}
-
-#[test]
-fn status_prints_a_reclaim_in_progress_after_the_jobs() {
-    let test = Test::new(Fixed);
-    let now = std::time::SystemTime::now();
-    answer_status(
-        &test,
-        Jobs {
-            reclaiming: Some(Box::new(Reclaiming {
-                need: "memory=4G".to_owned(),
-                since: crumbkit::Age::since(now - Duration::from_secs(185), now),
-            })),
-            ..running_jobs()
-        },
-    );
-    let (_, out, _) = test.run(&["status"]);
-    assert!(
-        out.ends_with("\nreclaiming: memory=4G, started 3m ago\n"),
-        "{out}"
-    );
-}
-
-#[test]
-fn status_json_holds_the_reclaim_in_progress() {
-    let test = Test::new(Fixed);
-    let now = std::time::SystemTime::now();
-    answer_status(
-        &test,
-        Jobs {
-            reclaiming: Some(Box::new(Reclaiming {
-                need: "memory=4G".to_owned(),
-                since: crumbkit::Age::since(now - Duration::from_secs(185), now),
-            })),
-            ..running_jobs()
-        },
-    );
-    let (_, json, _) = test.run(&["status", "--json"]);
-    let value: serde_json::Value = serde_json::from_str(&json).expect("JSON");
-    let shown = &value["data"]["daemon"]["reclaiming"];
-    assert_eq!(shown["need"], "memory=4G");
-    assert!(shown["since"].is_string(), "{shown}");
-}
-
-#[test]
-fn status_with_no_stuck_job_exits_0() {
+fn status_with_running_jobs_exits_0() {
     let test = Test::new(Fixed);
     answer_status(&test, running_jobs());
     let (code, out, err) = test.run(&["status"]);
@@ -1135,71 +843,6 @@ fn status_with_no_stuck_job_exits_0() {
         )
     );
     assert_eq!(err, "");
-}
-
-#[test]
-fn status_says_when_no_process_outside_the_jobs_is_busy() {
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            stuck: vec![StuckJob {
-                id: None,
-                label: Label::new("first"),
-                pid: 11,
-                quiet: Duration::from_secs(6 * 60),
-            }],
-            busiest: Some(OutsideJobs::Quiet),
-            ..running_jobs()
-        },
-    );
-    let (code, out, _) = test.run(&["status"]);
-    assert_eq!(code, 1);
-    assert!(
-        out.contains("\nno process outside the jobs is using more than 50% CPU\n"),
-        "{out}"
-    );
-}
-
-#[test]
-fn status_exits_1_when_the_jobs_processes_cannot_be_read() {
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            unreadable: true,
-            ..running_jobs()
-        },
-    );
-    let (code, out, err) = test.run(&["status"]);
-    assert_eq!(code, 1);
-    assert!(
-        out.contains("deadband could not read the jobs' processes, so it cannot say whether any job is stuck\n"),
-        "{out}"
-    );
-    assert!(err.contains("could not read the jobs' processes"), "{err}");
-}
-
-#[test]
-fn status_as_json_lists_the_stuck_job_and_its_failure_code() {
-    let test = Test::new(Fixed);
-    answer_status(
-        &test,
-        Jobs {
-            stuck: vec![StuckJob {
-                id: None,
-                label: Label::new("second"),
-                pid: 22,
-                quiet: Duration::from_secs(120),
-            }],
-            ..running_jobs()
-        },
-    );
-    let (code, out, _) = test.run(&["status", "--json"]);
-    assert_eq!(code, 1);
-    let value: serde_json::Value = serde_json::from_str(&out).expect("JSON");
-    assert_eq!(value["data"]["daemon"]["stuck"][0]["label"], "second");
-    assert_eq!(value["failures"][0]["code"], "deadband::job::stuck");
 }
 
 #[test]
@@ -1228,8 +871,7 @@ fn commands_list_lists_each_command_of_deadband() {
 }
 
 /// Returns the exits that `commands list --json --full --all` gives the
-/// command `path`, such as `deadband status`. `--all` lists every command,
-/// past the first page.
+/// command `path`, such as `deadband status`.
 fn exits_of(path: &str) -> Vec<serde_json::Value> {
     let (code, out, err) = Test::new(Fixed).run(&["commands", "list", "--json", "--full", "--all"]);
     assert_eq!(code, 0, "{err}");
@@ -1254,16 +896,6 @@ fn meaning(exits: &[serde_json::Value], code: u64) -> Option<String> {
 }
 
 #[test]
-fn commands_list_gives_status_exit_1_with_the_stuck_and_unreadable_codes() {
-    let status = exits_of("deadband status");
-
-    let one = meaning(&status, 1).expect("status declares exit 1");
-    assert!(one.contains("deadband::job::stuck"), "{one}");
-    assert!(one.contains("deadband::job::unreadable"), "{one}");
-    assert_eq!(meaning(&exits_of("deadband run"), 1), None);
-}
-
-#[test]
 fn commands_list_gives_exit_3_to_status_alone() {
     assert!(meaning(&exits_of("deadband status"), 3).is_some());
     for path in [
@@ -1272,7 +904,6 @@ fn commands_list_gives_exit_3_to_status_alone() {
         "deadband top",
         "deadband completion print",
         "deadband commands list",
-        "deadband service install",
     ] {
         if path == "deadband top" && !cfg!(feature = "tui") {
             continue;
@@ -1288,11 +919,10 @@ fn commands_list_refuses_a_path_that_names_no_command() {
 }
 
 #[test]
-fn schemas_list_lists_the_status_document_and_the_config_file() {
+fn schemas_list_lists_the_status_document() {
     let (code, out, err) = Test::new(Fixed).run(&["schemas", "list"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("deadband/status/v2"), "{out}");
-    assert!(out.contains("deadband/config/v1"), "{out}");
 }
 
 #[test]
@@ -1304,7 +934,7 @@ fn dispatch_prints_what_run_to_prints_for_the_same_command() {
     let mut sink = Sink::new(&mut out, &mut err);
     let (cli, output) = crumbkit::parse_to::<Cli>(&mut sink, &TOOL, args).expect("the line parses");
 
-    let code = dispatch(&mut sink, output, &test.machine, cli.command, false);
+    let code = dispatch(&mut sink, output, &test.machine, cli.command);
 
     let (given_code, given_out, given_err) = test.run(&args[1..]);
     assert_eq!(code, 0, "{given_err}");
@@ -1314,10 +944,10 @@ fn dispatch_prints_what_run_to_prints_for_the_same_command() {
 }
 
 #[test]
-fn schemas_show_prints_the_keys_of_the_config_file() {
-    let (code, out, err) = Test::new(Fixed).run(&["schemas", "show", "deadband/config/v1"]);
+fn schemas_show_prints_the_status_schema() {
+    let (code, out, err) = Test::new(Fixed).run(&["schemas", "show", "deadband/status/v2"]);
     assert_eq!(code, 0, "{err}");
-    for key in ["reclaim_after", "reclaim", "stuck_ignore", "on_stuck"] {
+    for key in ["load_1m", "memory_pressure", "disk", "daemon"] {
         assert!(out.contains(key), "{key}: {out}");
     }
 }

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Ahead, MAX_LINE, OutsideJobs, ReclaimPlan, ReclaimerRow};
-use crate::admit::{Hold, Lane};
+use super::MAX_LINE;
+use crate::admit::Hold;
 
 /// The most bytes that a [`Label`] holds.
 pub const LABEL_BYTES: usize = 64;
@@ -59,11 +59,10 @@ impl From<String> for Label {
     }
 }
 
-/// A job's short command: the kind that the history module's rule gives
-/// its command line, such as `cargo nextest run`, at most [`SHORT_BYTES`]
-/// bytes. The daemon computes it, and the full command line never reaches
-/// a display through it. Deserializing cleans the text as [`Label`] does.
-/// An empty short command says that the rule kept no word.
+/// A job's short command: the program's file name when it is plain, at most
+/// [`SHORT_BYTES`] bytes. The daemon computes it, and the full command line
+/// never reaches a display through it. Deserializing cleans the text as
+/// [`Label`] does. An empty short command says that the rule kept no word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "String")]
 pub struct Short(String);
@@ -89,9 +88,7 @@ impl From<String> for Short {
 }
 
 /// How long before its message was written something happened, in whole
-/// milliseconds, on the monotonic clock of the side that writes the message.
-/// The daemon measures the ages in its replies, and a client measures
-/// [`Request::Seat`](super::Request::Seat)'s `ran` on its own clock.
+/// milliseconds, on the daemon's monotonic clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Ago(u64);
@@ -108,12 +105,6 @@ impl Ago {
     #[cfg(test)]
     pub(crate) const fn from_millis(millis: u64) -> Self {
         Self(millis)
-    }
-
-    /// Returns the age that `duration` gives.
-    #[must_use]
-    pub fn from_duration(duration: Duration) -> Self {
-        Self(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// Returns the age as a duration.
@@ -199,48 +190,16 @@ pub struct JobRecord {
     /// The job's short command, or `None` from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short: Option<Short>,
-    /// The lane the job waited in.
-    pub lane: Lane,
     /// When the job asked to start.
     pub queued: Ago,
     /// Where the job is in its life.
     pub state: JobState,
-    /// The job's last four periods with no activity, the oldest first.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stuck: Vec<StuckPeriod>,
-}
-
-/// One span of time in which a job showed no activity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StuckPeriod {
-    /// The job's last activity before the period.
-    pub since: Ago,
-    /// When activity came back, or `None` while the job stays stuck.
-    pub until: Option<Ago>,
-}
-
-impl JobRecord {
-    /// Reports whether the job is stuck now.
-    #[must_use]
-    pub fn is_stuck(&self) -> bool {
-        matches!(self.state, JobState::Running { .. })
-            && self
-                .stuck
-                .last()
-                .is_some_and(|period| period.until.is_none())
-    }
 }
 
 impl Timeline {
     /// Returns the timeline with its last rows, the oldest ended jobs, left
     /// out and counted in `hidden` until its reply fits in one line of
     /// [`MAX_LINE`] bytes.
-    ///
-    /// A row holds at most about 800 bytes of JSON, so 100 rows fit unless
-    /// most of their labels and workspaces are long and full of characters
-    /// that JSON escapes. The reclaim data takes up to about 30 KB of the
-    /// line in the worst case, so rows leave sooner then. Each row that
-    /// leaves costs a new serialization of the reply.
     #[must_use]
     pub fn fit(mut self) -> Self {
         // The reply wraps the timeline as `{"timeline":...}`, and its line
@@ -271,23 +230,4 @@ pub struct Timeline {
     /// Why the first waiting job does not start yet, or `null` when no job
     /// waits or the daemon does not know.
     pub held: Option<Hold>,
-    /// The processes outside the jobs while a job is stuck, or `null` when
-    /// no job is stuck or the daemon could not read them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub busiest: Option<OutsideJobs>,
-    /// Whether the daemon's latest read of a job's processes failed.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unreadable: bool,
-    /// Each configured reclaimer with its runs of the last 10 minutes, or
-    /// nothing when no reclaim ran in that time and none runs now.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reclaimers: Vec<ReclaimerRow>,
-    /// The plan of the reclaim that runs now, or `null` when none runs or
-    /// its reclaimer gave none yet.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<ReclaimPlan>,
-    /// How long until the daemon starts its next reclaim, or `null` when
-    /// none is due or one runs now.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_reclaim: Option<Ahead>,
 }

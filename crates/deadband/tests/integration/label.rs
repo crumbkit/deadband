@@ -1,33 +1,18 @@
 //! Tests of a `--label` that holds a control character, through the built
 //! binary and a daemon that the test starts on a socket of its own.
-#![cfg(test)]
-#![cfg_attr(test, allow(clippy::disallowed_methods, reason = "BASE-5: test code"))]
-#![expect(
-    clippy::disallowed_types,
-    reason = "the test holds the daemon it started, to stop it when it ends"
-)]
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-/// The variables that the environment of the test's caller may set and
-/// that change what `deadband run` does.
 const CALLER_VARIABLES: [&str; 2] = ["DEADBAND_HELD", "DEADBAND_BYPASS"];
 
-/// A daemon that the test started on a socket of its own. Dropping it stops
-/// the daemon and removes the socket, its lock file and the configuration
-/// directory.
 struct Daemon {
-    /// The daemon's process.
     child: Child,
-    /// The daemon's socket.
     socket: PathBuf,
 }
 
 impl Daemon {
-    /// Starts a daemon on a socket that only `name` uses, and waits until
-    /// it listens.
     fn start(name: &str) -> Self {
         let socket = std::env::temp_dir().join(format!("db-lb-{}-{name}.sock", std::process::id()));
         let mut child = deadband(&socket, &["daemon", "--max-jobs", "1"])
@@ -52,21 +37,11 @@ impl Drop for Daemon {
     }
 }
 
-/// Returns a configuration directory that no test makes, so a command of
-/// the tests never reads the person's `config.toml`.
-fn config_home() -> PathBuf {
-    std::env::temp_dir().join(format!("db-lb-{}-config", std::process::id()))
-}
-
-/// Returns a `deadband` command whose daemon socket is `socket`, without
-/// the variables of [`CALLER_VARIABLES`] and with its usage log off, so the
-/// test adds no line to the usage log of the person who runs it.
 fn deadband(socket: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_deadband"));
     command
         .args(args)
         .env("DEADBAND_SOCKET", socket)
-        .env("XDG_CONFIG_HOME", config_home())
         .env("DEADBAND_USAGE_LOG", "off");
     for name in CALLER_VARIABLES {
         command.env_remove(name);
@@ -89,9 +64,6 @@ fn a_run_whose_label_holds_a_line_feed_is_admitted_and_status_lists_it_as_one_ro
             "echo started; cat",
         ],
     )
-    // The daemon names a job after the workspace that holds its folder, so
-    // the job runs from the temporary directory, which is in no workspace,
-    // and `status` names it by its label alone wherever the test runs.
     .current_dir(std::env::temp_dir())
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
@@ -111,12 +83,8 @@ fn a_run_whose_label_holds_a_line_feed_is_admitted_and_status_lists_it_as_one_ro
     drop(run.stdin.take().expect("piped"));
     let ended = run.wait_with_output().expect("the run ends");
     assert!(ended.status.success(), "{ended:?}");
-    // A run that the daemon admits says nothing; one that starts without
-    // asking says why in one line.
     assert_eq!(String::from_utf8_lossy(&ended.stderr), "");
 
-    // Off macOS, `status` fails because it cannot read the machine, and it
-    // prints no job rows, so the test checks the admission above alone.
     if !cfg!(target_os = "macos") {
         return;
     }

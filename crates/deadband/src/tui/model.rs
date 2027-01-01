@@ -9,14 +9,12 @@ use std::time::{Duration, Instant};
 use crate::admit::Hold;
 use crate::client::Unasked;
 use crate::probe::Disk;
-use crate::protocol::{OutsideJobs, ReclaimPlan, Timeline};
+use crate::protocol::Timeline;
 
-mod reclaims;
 mod rows;
 #[cfg(test)]
 mod tests;
 
-pub(super) use self::reclaims::{Ending, Reclaim, ReclaimRow, Standing};
 pub(super) use self::rows::{Axis, Row, Rows, Status};
 use self::rows::{in_window, row};
 
@@ -42,7 +40,7 @@ const NEAREST: Duration = Duration::from_millis(1500);
 pub(super) enum Gate {
     /// Nothing held a job.
     Open,
-    /// The jobs or the lane's places were full.
+    /// The jobs were full.
     Full,
     /// The load held a job.
     Load,
@@ -56,7 +54,7 @@ impl From<Option<Hold>> for Gate {
     fn from(hold: Option<Hold>) -> Self {
         match hold {
             None => Self::Open,
-            Some(Hold::Full { .. } | Hold::Lane { .. }) => Self::Full,
+            Some(Hold::Full { .. }) => Self::Full,
             Some(Hold::Load { .. }) => Self::Load,
             Some(Hold::Memory { .. }) => Self::Memory,
             Some(Hold::Disk { .. }) => Self::Disk,
@@ -219,7 +217,6 @@ impl Model {
             | Unasked::Foreign { .. }
             | Unasked::Directory { .. }
             | Unasked::Silent { .. }
-            | Unasked::Hung { .. }
             | Unasked::Garbled { .. } => None,
         };
         self.failed = Some(match absence {
@@ -248,24 +245,21 @@ impl Model {
         }
     }
 
-    /// Returns the rows at `now` for at most `capacity` lines. Stuck jobs
-    /// take their lines first, then the other live jobs as the reply lists
-    /// them. The stuck jobs are listed first, and the rows then run from the
-    /// oldest queued to the newest.
+    /// Returns the rows at `now` for at most `capacity` lines, running from
+    /// the oldest queued to the newest.
     pub(super) fn rows(&self, now: Instant, axis: Axis, capacity: usize) -> Rows {
         let Some(latest) = &self.latest else {
             return Rows::default();
         };
         let elapsed = now.saturating_duration_since(latest.at);
-        let mut in_window: Vec<_> = latest
+        let in_window: Vec<_> = latest
             .timeline
             .jobs
             .iter()
             .filter(|record| in_window(record, elapsed))
             .collect();
-        in_window.sort_by_key(|record| !record.is_stuck());
         let mut chosen: Vec<_> = in_window.iter().take(capacity).copied().collect();
-        chosen.sort_by_key(|record| (!record.is_stuck(), Reverse(record.queued.duration())));
+        chosen.sort_by_key(|record| Reverse(record.queued.duration()));
         Rows {
             rows: chosen
                 .into_iter()
@@ -276,37 +270,6 @@ impl Model {
                 .saturating_sub(capacity)
                 .saturating_add(latest.timeline.hidden),
         }
-    }
-
-    /// Returns the rows of the configured reclaimers at `now`, or none when
-    /// no reclaim ran in the window and none runs.
-    pub(super) fn reclaim_rows(&self, now: Instant, axis: Axis) -> Vec<ReclaimRow> {
-        self.latest.as_ref().map_or_else(Vec::new, |latest| {
-            let elapsed = now.saturating_duration_since(latest.at);
-            reclaims::rows(&latest.timeline, elapsed, axis)
-        })
-    }
-
-    /// Returns what the last reply said of the reclaims at `now`.
-    pub(super) fn reclaim(&self, now: Instant) -> Reclaim {
-        self.latest.as_ref().map_or(Reclaim::Quiet, |latest| {
-            let elapsed = now.saturating_duration_since(latest.at);
-            reclaims::state(&latest.timeline, elapsed)
-        })
-    }
-
-    /// Returns the plan of the reclaim that runs, as the last reply said.
-    pub(super) fn plan(&self) -> Option<&ReclaimPlan> {
-        self.latest.as_ref()?.timeline.plan.as_ref()
-    }
-
-    /// Returns how long until the next reclaim starts at `now`, as the last
-    /// reply said, or `None` when none is due.
-    pub(super) fn next_reclaim(&self, now: Instant) -> Option<Duration> {
-        let latest = self.latest.as_ref()?;
-        let elapsed = now.saturating_duration_since(latest.at);
-        let wait = latest.timeline.next_reclaim?.duration();
-        Some(wait.saturating_sub(elapsed))
     }
 
     /// Returns the load about `age` before `now`, or `None` for a gap or a
@@ -365,31 +328,6 @@ impl Model {
     pub(super) fn restarted(&self) -> Option<Duration> {
         let latest = self.latest.as_ref().filter(|_| self.restarted)?;
         Some(latest.timeline.up.duration())
-    }
-
-    /// Returns how many jobs are stuck, as the last reply said.
-    pub(super) fn stuck_count(&self) -> usize {
-        self.latest.as_ref().map_or(0, |latest| {
-            latest
-                .timeline
-                .jobs
-                .iter()
-                .filter(|record| record.is_stuck())
-                .count()
-        })
-    }
-
-    /// Returns what the last reply said of the processes outside the jobs.
-    pub(super) fn busiest(&self) -> Option<&OutsideJobs> {
-        self.latest.as_ref()?.timeline.busiest.as_ref()
-    }
-
-    /// Reports whether the last reply said that the jobs' processes could
-    /// not be read.
-    pub(super) fn unreadable(&self) -> bool {
-        self.latest
-            .as_ref()
-            .is_some_and(|latest| latest.timeline.unreadable)
     }
 
     /// Returns how many samples the model holds.
