@@ -9,7 +9,7 @@ use super::super::reply::deliver;
 use super::super::timeline::{MAX_ENDED, MAX_ROWS};
 use super::super::{Settings, Shared, State, Waiter};
 use super::{Client, Dial, REPLY_WITHIN, granted, held, job, queued, start};
-use crate::admit::{Hold, JobId, Lane};
+use crate::admit::{Hold, JobId};
 use crate::probe::Pressure;
 use crate::protocol::{Exit, JobRecord, JobState, Reply, Request, Timeline};
 
@@ -115,7 +115,6 @@ fn a_job_whose_client_reports_a_code_is_finished_with_that_code() {
         client.send(&Request::Done {
             exit_code: Some(3),
             signal: None,
-            usage: None,
         });
     });
     assert!(
@@ -136,7 +135,6 @@ fn a_job_whose_client_reports_a_signal_is_finished_with_that_signal() {
         client.send(&Request::Done {
             exit_code: None,
             signal: Some(9),
-            usage: None,
         });
     });
     assert!(
@@ -157,7 +155,6 @@ fn a_job_whose_client_reports_neither_is_lost() {
         client.send(&Request::Done {
             exit_code: None,
             signal: None,
-            usage: None,
         });
     });
     assert!(
@@ -228,7 +225,6 @@ fn the_reply_lists_running_then_waiting_then_ended_jobs_newest_first() {
         client.send(&Request::Done {
             exit_code: Some(0),
             signal: None,
-            usage: None,
         });
         timeline_until(&path, |timeline| ended(timeline, label));
     }
@@ -248,9 +244,8 @@ pub(super) fn state(max_jobs: usize) -> State {
         NonZeroUsize::new(max_jobs).expect("positive"),
         NonZeroUsize::new(16),
         None,
-        None,
     );
-    State::new(settings, None, false)
+    State::new(settings, None)
 }
 
 /// The state of [`state`] as the daemon's threads share it.
@@ -269,16 +264,11 @@ fn grant(shared: &Shared) {
 /// and returns its number with the client's end of the connection.
 fn push(state: &mut State, label: &str, gone: bool) -> (JobId, Option<UnixStream>) {
     let (ours, theirs) = UnixStream::pair().expect("the pair opens");
-    let id = state.queue.push(
-        Waiter {
-            job: job(label),
-            stream: ours.into(),
-            queued: std::time::Instant::now(),
-            arrival: None,
-            ahead: 0,
-        },
-        Lane::Normal,
-    );
+    let id = state.queue.push(Waiter {
+        job: job(label),
+        stream: ours.into(),
+        queued: std::time::Instant::now(),
+    });
     (id, (!gone).then_some(theirs))
 }
 
@@ -311,7 +301,7 @@ fn a_job_is_recorded_once_when_its_connection_ends_after_a_failed_grant() {
     let shared = shared(1);
     let (id, _) = push(&mut held(&shared), "a", true);
     grant(&shared);
-    held(&shared).record(id, Some(Exit::Lost), None);
+    held(&shared).record(id, Some(Exit::Lost));
     assert_eq!(
         held(&shared).timeline(std::time::Instant::now()).jobs.len(),
         1
@@ -322,7 +312,7 @@ fn a_job_is_recorded_once_when_its_connection_ends_after_a_failed_grant() {
 fn end_one(shared: &Shared, label: &str) {
     let (id, client) = push(&mut held(shared), label, false);
     grant(shared);
-    held(shared).record(id, Some(Exit::Exited { code: 0 }), None);
+    held(shared).record(id, Some(Exit::Exited { code: 0 }));
     drop(client);
 }
 

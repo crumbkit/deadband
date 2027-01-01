@@ -5,64 +5,19 @@ use std::net::Shutdown;
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use super::{Admitted, Asked, Notices, admit, start_now};
-use crate::admit::{Lane, Threads};
+use super::{Admitted, Asked, admit, start_now};
+use crate::admit::Threads;
 use crate::environment::{Environment, HELD};
-use crate::probe::ChildUsage;
 use crate::protocol::{Label, Reply, Request, read_line, write_line};
 use crate::testing::{TestSocket, socket_path};
 use crate::throttle::{NORMAL_NICE, own_priority};
 
 /// How long a test waits for a scripted daemon to hear from the client.
 const WAIT: Duration = Duration::from_secs(10);
-
-/// A configuration directory, removed when the test ends, whose `priority`
-/// entry the test chooses.
-struct Config(PathBuf);
-
-impl Config {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let path = std::env::temp_dir().join(format!("db-adm-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("the config directory is made");
-        Self(path)
-    }
-
-    /// Writes the priority file with `words`.
-    fn with_words(self, words: &str) -> Self {
-        std::fs::write(self.priority(), words).expect("the priority file is written");
-        self
-    }
-
-    /// Makes the priority file a directory, which cannot be read as text.
-    fn unreadable(self) -> Self {
-        std::fs::create_dir(self.priority()).expect("the directory is made");
-        self
-    }
-
-    fn priority(&self) -> PathBuf {
-        self.0.join("priority")
-    }
-
-    fn environment(&self) -> Environment {
-        Environment {
-            config: Some(self.0.clone()),
-            ..Environment::default()
-        }
-    }
-}
-
-impl Drop for Config {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Starts a daemon on a new socket that reads one request, writes
 /// `replies`, and then sends each further request it reads to the returned
@@ -104,13 +59,9 @@ fn cores(count: usize) -> Option<NonZeroUsize> {
     NonZeroUsize::new(count)
 }
 
-/// Admits a job labelled `build` with `cores` cores, returning what
-/// `admit` reported.
-fn admitted(
-    socket: &Path,
-    environment: &Environment,
-    lane: Option<Lane>,
-) -> (Admitted, Vec<String>) {
+/// Admits a job labelled `build` with 8 cores, returning what `admit`
+/// reported.
+fn admitted(socket: &Path, environment: &Environment) -> (Admitted, Vec<String>) {
     let asked = Asked {
         socket,
         environment,
@@ -118,8 +69,6 @@ fn admitted(
         label: "build",
         command: "make all",
         workspace: None,
-        lane,
-        notices: None,
     };
     let mut lines = Vec::new();
     let result = admit(&asked, &mut |line: &str| lines.push(line.to_owned()));
@@ -137,9 +86,8 @@ fn admit_with_a_grant_holds_the_lease_and_gives_the_granted_threads() {
         threads: Threads::new(3),
     }]);
     let environment = Environment::default();
-    let (result, lines) = admitted(&socket, &environment, None);
+    let (result, lines) = admitted(&socket, &environment);
     assert!(lines.is_empty(), "{lines:?}");
-    assert_eq!(result.lane(), Some(Lane::Normal));
     assert_eq!(result.variables(), environment.job_variables(3, true));
     assert!(result.variables().iter().any(|(name, _)| *name == HELD));
     let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
@@ -148,7 +96,6 @@ fn admit_with_a_grant_holds_the_lease_and_gives_the_granted_threads() {
     assert_eq!(job.label.as_str(), "build");
     assert_eq!(job.command, "make all");
     assert_eq!(job.pid, std::process::id());
-    assert_eq!(job.lane, Lane::Normal);
 }
 
 #[test]
@@ -160,7 +107,7 @@ fn admit_sends_the_working_directory_of_the_environment() {
         cwd: Some("/work/repo".into()),
         ..Environment::default()
     };
-    let (_result, _) = admitted(&socket, &environment, None);
+    let (_result, _) = admitted(&socket, &environment);
     let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
         panic!("the first request was not an ask");
     };
@@ -172,7 +119,7 @@ fn admit_without_a_working_directory_sends_none() {
     let (socket, received) = scripted(vec![Reply::Granted {
         threads: Threads::new(3),
     }]);
-    let (_result, _) = admitted(&socket, &Environment::default(), None);
+    let (_result, _) = admitted(&socket, &Environment::default());
     let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
         panic!("the first request was not an ask");
     };
@@ -180,34 +127,11 @@ fn admit_without_a_working_directory_sends_none() {
 }
 
 #[test]
-fn end_measured_tells_the_daemon_the_status_and_the_usage() {
-    use std::os::unix::process::ExitStatusExt;
-    let (socket, received) = scripted(vec![Reply::Granted {
-        threads: Threads::new(2),
-    }]);
-    let (result, _) = admitted(&socket, &Environment::default(), None);
-    let _ = received.recv_timeout(WAIT).expect("the ask arrives");
-    let usage = ChildUsage {
-        cpu_ms: 10,
-        peak_rss_bytes: 20,
-    };
-    result.end_measured(std::process::ExitStatus::from_raw(0), Some(usage));
-    assert_eq!(
-        received.recv_timeout(WAIT).expect("the daemon is told"),
-        Request::Done {
-            exit_code: Some(0),
-            signal: None,
-            usage: Some(usage),
-        }
-    );
-}
-
-#[test]
 fn end_tells_the_daemon_the_exit_code_of_a_granted_job() {
     let (socket, received) = scripted(vec![Reply::Granted {
         threads: Threads::new(2),
     }]);
-    let (result, _) = admitted(&socket, &Environment::default(), None);
+    let (result, _) = admitted(&socket, &Environment::default());
     let _ = received.recv_timeout(WAIT).expect("the ask arrives");
     result.end(Some(7));
     assert_eq!(
@@ -215,7 +139,6 @@ fn end_tells_the_daemon_the_exit_code_of_a_granted_job() {
         Request::Done {
             exit_code: Some(7),
             signal: None,
-            usage: None,
         }
     );
 }
@@ -226,7 +149,7 @@ fn end_status_tells_the_daemon_the_signal_that_ended_a_granted_job() {
     let (socket, received) = scripted(vec![Reply::Granted {
         threads: Threads::new(2),
     }]);
-    let (result, _) = admitted(&socket, &Environment::default(), None);
+    let (result, _) = admitted(&socket, &Environment::default());
     let _ = received.recv_timeout(WAIT).expect("the ask arrives");
     result.end_status(std::process::ExitStatus::from_raw(15));
     assert_eq!(
@@ -234,7 +157,6 @@ fn end_status_tells_the_daemon_the_signal_that_ended_a_granted_job() {
         Request::Done {
             exit_code: None,
             signal: Some(15),
-            usage: None,
         }
     );
 }
@@ -243,20 +165,20 @@ fn end_status_tells_the_daemon_the_signal_that_ended_a_granted_job() {
 fn end_status_without_a_lease_tells_nobody_and_returns() {
     use std::os::unix::process::ExitStatusExt;
     let socket = socket_path();
-    let (result, _) = admitted(&socket, &Environment::default(), None);
+    let (result, _) = admitted(&socket, &Environment::default());
     result.end_status(std::process::ExitStatus::from_raw(0));
 }
 
 #[test]
 fn end_without_a_lease_tells_nobody_and_returns() {
     let socket = socket_path();
-    let (result, _) = admitted(&socket, &Environment::default(), None);
+    let (result, _) = admitted(&socket, &Environment::default());
     result.end(Some(0));
     let environment = Environment {
         held: true,
         ..Environment::default()
     };
-    let (result, _) = admitted(&socket, &environment, None);
+    let (result, _) = admitted(&socket, &environment);
     result.end(None);
 }
 
@@ -266,14 +188,13 @@ fn admit_that_queues_reports_the_wait_and_then_holds_the_grant() {
         Reply::Queued {
             ahead: 2,
             held: None,
-            beats: false,
         },
         Reply::Granted {
             threads: Threads::new(2),
         },
     ]);
     let environment = Environment::default();
-    let (result, lines) = admitted(&socket, &environment, None);
+    let (result, lines) = admitted(&socket, &environment);
     assert_eq!(
         lines,
         ["the job waits for headroom, and 2 jobs wait ahead of it"]
@@ -284,7 +205,7 @@ fn admit_that_queues_reports_the_wait_and_then_holds_the_grant() {
 #[test]
 fn admit_without_a_daemon_starts_the_job_with_capped_threads_and_says_why() {
     let socket = socket_path();
-    let (result, lines) = admitted(&socket, &Environment::default(), None);
+    let (result, lines) = admitted(&socket, &Environment::default());
     assert_eq!(
         lines,
         [format!(
@@ -295,21 +216,12 @@ fn admit_without_a_daemon_starts_the_job_with_capped_threads_and_says_why() {
     // Eight cores and a default of two jobs give four threads.
     assert_eq!(result.variables(), capped(4));
     assert!(result.variables().iter().all(|(name, _)| *name != HELD));
-    assert_eq!(result.lane(), Some(Lane::Normal));
-}
-
-#[test]
-fn admit_without_a_daemon_in_the_fast_lane_caps_the_threads_one_higher() {
-    let socket = socket_path();
-    let (result, _) = admitted(&socket, &Environment::default(), Some(Lane::Fast));
-    assert_eq!(result.variables(), capped(5));
-    assert_eq!(result.lane(), Some(Lane::Fast));
 }
 
 #[test]
 fn admit_starts_the_job_when_the_daemon_closes_the_connection() {
     let socket = closing();
-    let (result, lines) = admitted(&socket, &Environment::default(), None);
+    let (result, lines) = admitted(&socket, &Environment::default());
     assert_eq!(
         lines,
         ["the daemon closed the connection before it started the job, so the job starts now"]
@@ -324,13 +236,8 @@ fn admit_starts_the_job_when_the_daemon_answers_with_something_else() {
         running: Vec::new(),
         waiting: Vec::new(),
         held: None,
-        reclaim: None,
-        reclaiming: None,
-        stuck: Vec::new(),
-        busiest: None,
-        unreadable: false,
     })]);
-    let (result, lines) = admitted(&socket, &Environment::default(), None);
+    let (result, lines) = admitted(&socket, &Environment::default());
     let [line] = lines.as_slice() else {
         panic!("{lines:?}");
     };
@@ -346,7 +253,7 @@ fn admit_starts_the_job_when_the_daemon_answers_with_something_else() {
 fn admit_starts_the_job_when_the_daemon_does_not_answer_in_time() {
     let path = socket_path();
     let listener = UnixListener::bind(&path).expect("the test socket binds");
-    let (result, lines) = admitted(&path, &Environment::default(), None);
+    let (result, lines) = admitted(&path, &Environment::default());
     assert_eq!(
         lines,
         ["the daemon did not answer within 2000 ms, so the job starts now"]
@@ -359,7 +266,7 @@ fn admit_starts_the_job_when_the_daemon_does_not_answer_in_time() {
 fn admit_starts_the_job_when_the_socket_cannot_be_reached() {
     // A path longer than a socket address holds cannot be connected to.
     let long = PathBuf::from(format!("/tmp/{}", "x".repeat(200)));
-    let (result, lines) = admitted(&long, &Environment::default(), None);
+    let (result, lines) = admitted(&long, &Environment::default());
     let [line] = lines.as_slice() else {
         panic!("{lines:?}");
     };
@@ -369,15 +276,14 @@ fn admit_starts_the_job_when_the_socket_cannot_be_reached() {
 }
 
 /// Asserts that `admit` asked nothing, reported nothing and returned no
-/// lease, lane or variables, with a daemon on `socket` that would have
-/// seen the client.
+/// lease or variables, with a daemon on `socket` that would have seen the
+/// client.
 fn assert_asks_nothing(environment: &Environment) {
     let socket = socket_path();
     let listener = UnixListener::bind(&socket).expect("the test socket binds");
     listener.set_nonblocking(true).expect("the listener is set");
-    let (result, lines) = admitted(&socket, environment, Some(Lane::Fast));
+    let (result, lines) = admitted(&socket, environment);
     assert!(lines.is_empty(), "{lines:?}");
-    assert_eq!(result.lane(), None);
     assert!(result.variables().is_empty());
     let contacted = listener.accept();
     assert!(
@@ -414,8 +320,6 @@ fn started_now(socket: &Path, command: &str) -> (Admitted, Vec<String>) {
         label: "build",
         command,
         workspace: None,
-        lane: None,
-        notices: None,
     };
     let mut lines = Vec::new();
     let admitted = start_now(&asked, &mut |line: &str| lines.push(line.to_owned()));
@@ -429,12 +333,11 @@ fn start_now_tells_a_daemon_that_never_answers_that_the_job_runs_and_asks_nothin
     assert!(lines.is_empty(), "{lines:?}");
     // The default of 8 cores is 2 jobs with 4 threads each.
     let told = received.recv_timeout(WAIT).expect("a request");
-    let Request::Seat { job, threads, ran } = told else {
+    let Request::Now { job, threads } = told else {
         panic!("start_now sent {told:?}");
     };
     assert_eq!(job.label, Label::new("build"));
     assert_eq!(threads, Threads::new(4));
-    assert_eq!(ran.as_millis(), 0);
     assert!(result.variables().contains(&(HELD, "1".to_owned())));
     assert!(
         result
@@ -476,7 +379,7 @@ fn start_now_sends_the_daemon_a_long_command_cut_on_a_character_boundary() {
     let (socket, received) = scripted(Vec::new());
     let (result, _) = started_now(&socket, &format!("a{}", "é".repeat(100_000)));
     let told = received.recv_timeout(WAIT).expect("a request");
-    let Request::Seat { job, .. } = told else {
+    let Request::Now { job, .. } = told else {
         panic!("start_now sent {told:?}");
     };
     // The command starts with one byte and goes on in characters of two.
@@ -486,113 +389,33 @@ fn start_now_sends_the_daemon_a_long_command_cut_on_a_character_boundary() {
 }
 
 #[test]
-fn admit_takes_the_fast_lane_when_the_priority_file_matches_the_label() {
-    let config = Config::new().with_words("build\n");
+fn lower_priority_lowers_the_calling_process_to_nice_5() {
     let socket = socket_path();
-    let (result, lines) = admitted(&socket, &config.environment(), None);
-    assert_eq!(result.lane(), Some(Lane::Fast));
-    assert_eq!(lines.len(), 1, "{lines:?}");
-}
-
-#[test]
-fn admit_stays_in_the_normal_lane_when_the_priority_file_does_not_match() {
-    let config = Config::new().with_words("release\n");
-    let socket = socket_path();
-    let (result, _) = admitted(&socket, &config.environment(), None);
-    assert_eq!(result.lane(), Some(Lane::Normal));
-}
-
-#[test]
-fn admit_stays_in_the_normal_lane_when_there_is_no_priority_file() {
-    let config = Config::new();
-    let socket = socket_path();
-    let (result, lines) = admitted(&socket, &config.environment(), None);
-    assert_eq!(result.lane(), Some(Lane::Normal));
-    assert_eq!(lines.len(), 1, "{lines:?}");
-}
-
-#[test]
-fn admit_with_an_unreadable_priority_file_says_why_and_waits_in_the_normal_lane() {
-    let config = Config::new().unreadable();
-    let error =
-        crate::files::read_to_string(config.priority()).expect_err("a directory is unreadable");
-    let socket = socket_path();
-    let (result, lines) = admitted(&socket, &config.environment(), None);
-    assert_eq!(result.lane(), Some(Lane::Normal));
-    assert_eq!(
-        lines.first().map(String::as_str),
-        Some(
-            format!(
-                "deadband could not read {}: {error}, so the job takes the normal lane",
-                config.priority().display()
-            )
-            .as_str()
-        )
-    );
-}
-
-#[test]
-fn admit_with_an_explicit_lane_ignores_the_priority_file() {
-    let matching = Config::new().with_words("build\n");
-    let socket = socket_path();
-    let (result, _) = admitted(&socket, &matching.environment(), Some(Lane::Normal));
-    assert_eq!(result.lane(), Some(Lane::Normal));
-
-    let unreadable = Config::new().unreadable();
-    let (result, lines) = admitted(&socket, &unreadable.environment(), Some(Lane::Fast));
-    assert_eq!(result.lane(), Some(Lane::Fast));
-    assert_eq!(
-        lines.len(),
-        1,
-        "only the missing daemon is reported: {lines:?}"
-    );
-}
-
-/// Returns what `lower_priority` reported for a job in `lane`.
-fn lowered(lane: Option<Lane>, environment: &Environment) -> Vec<String> {
-    let socket = socket_path();
-    let (result, _) = admitted(&socket, environment, lane);
+    let (result, _) = admitted(&socket, &Environment::default());
     let mut lines = Vec::new();
     result.lower_priority(&mut |line: &str| lines.push(line.to_owned()));
-    lines
-}
-
-#[test]
-fn lower_priority_in_the_normal_lane_lowers_the_calling_process_to_nice_5() {
-    let lines = lowered(Some(Lane::Normal), &Environment::default());
     assert!(lines.is_empty(), "{lines:?}");
     assert!(own_priority().expect("the priority reads") >= NORMAL_NICE);
 }
 
 #[test]
-fn lower_priority_in_the_fast_lane_leaves_the_priority_alone() {
-    let before = own_priority().expect("the priority reads");
-    let lines = lowered(Some(Lane::Fast), &Environment::default());
-    assert!(lines.is_empty(), "{lines:?}");
-    assert_eq!(own_priority().expect("the priority reads"), before);
-}
-
-#[test]
-fn lower_priority_without_a_lane_leaves_the_priority_alone() {
+fn lower_priority_when_unasked_leaves_the_priority_alone() {
     let before = own_priority().expect("the priority reads");
     let environment = Environment {
         held: true,
         ..Environment::default()
     };
-    let lines = lowered(None, &environment);
+    let socket = socket_path();
+    let (result, _) = admitted(&socket, &environment);
+    let mut lines = Vec::new();
+    result.lower_priority(&mut |line: &str| lines.push(line.to_owned()));
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(own_priority().expect("the priority reads"), before);
 }
 
-/// Admits a job on a scripted daemon that grants it, and returns the job
-/// the daemon received.
-fn asked_job(notices: Option<&Notices>) -> Request {
-    asked_in(notices, None)
-}
-
 /// Admits a job that names `workspace` on a scripted daemon that grants
 /// it, and returns the job the daemon received.
-fn asked_in(notices: Option<&Notices>, workspace: Option<&str>) -> Request {
+fn asked_in(workspace: Option<&str>) -> Request {
     let (socket, received) = scripted(vec![Reply::Granted {
         threads: Threads::new(2),
     }]);
@@ -604,8 +427,6 @@ fn asked_in(notices: Option<&Notices>, workspace: Option<&str>) -> Request {
         label: "build",
         command: "make all",
         workspace,
-        lane: None,
-        notices,
     };
     let admitted = admit(&asked, &mut |_: &str| {});
     drop(admitted);
@@ -615,27 +436,8 @@ fn asked_in(notices: Option<&Notices>, workspace: Option<&str>) -> Request {
 }
 
 #[test]
-fn a_caller_that_passes_notices_asks_for_a_watched_job() {
-    let notices = Notices::new(|_| {});
-    let request = asked_job(Some(&notices));
-    assert!(matches!(request, Request::Ask(job) if job.watched));
-}
-
-#[test]
-fn a_caller_that_passes_no_notices_asks_for_an_unwatched_job() {
-    let request = asked_job(None);
-    assert!(matches!(request, Request::Ask(job) if !job.watched));
-}
-
-#[test]
-fn a_caller_asks_the_daemon_for_beats_while_its_job_waits() {
-    let request = asked_job(None);
-    assert!(matches!(request, Request::Ask(job) if job.beats));
-}
-
-#[test]
 fn a_caller_that_names_a_workspace_sends_it_with_the_job() {
-    let request = asked_in(None, Some("triage"));
+    let request = asked_in(Some("triage"));
     let Request::Ask(job) = request else {
         panic!("admit sent {request:?}");
     };
@@ -645,6 +447,6 @@ fn a_caller_that_names_a_workspace_sends_it_with_the_job() {
 
 #[test]
 fn a_caller_that_names_no_workspace_sends_none_and_leaves_it_to_the_daemon() {
-    let request = asked_in(None, None);
+    let request = asked_in(None);
     assert!(matches!(request, Request::Ask(job) if job.workspace.is_none()));
 }

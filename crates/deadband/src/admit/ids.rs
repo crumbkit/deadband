@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The number that the queue gives each job it receives. The daemon keeps
-/// it in memory only, so a new daemon numbers a job it seats afresh. The
+/// it in memory only, so a new daemon numbers its jobs afresh. The
 /// daemon's list of jobs carries it as a JSON number, so a reader can tell
 /// apart two jobs that report one process ID.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

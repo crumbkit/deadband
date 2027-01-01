@@ -1,11 +1,11 @@
-//! Tests of the admission rule, the parallelism of each lane, and the queue.
+//! Tests of the admission rule, parallelism, and the FIFO queue.
 //! Each test of a hold has a twin that admits the same job when the one
 //! reading that held it changes.
 
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-use super::{GIB, Hold, JobId, Lane, Limits, Queue, RECENT, Reading, Running, Threads, admits};
+use super::{GIB, Hold, JobId, Limits, Queue, RECENT, Reading, Running, Threads, admits};
 use crate::probe::{Disk, Pressure};
 
 /// Returns `n` as a positive number.
@@ -13,31 +13,19 @@ fn positive(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("the test passes a positive number")
 }
 
-/// Limits of `max_jobs` jobs on a machine with `cores` cores, with no
-/// priority file.
+/// Limits of `max_jobs` jobs on a machine with `cores` cores.
 fn limits(max_jobs: usize, cores: usize) -> Limits {
     Limits {
         max_jobs: positive(max_jobs),
         cores: Some(positive(cores)),
-        reserve_lanes: false,
     }
 }
 
-/// The same limits with an active priority file, which keeps a place open
-/// for each lane.
-fn reserving(max_jobs: usize, cores: usize) -> Limits {
-    Limits {
-        reserve_lanes: true,
-        ..limits(max_jobs, cores)
-    }
-}
-
-/// `all` running jobs, all in the asking job's lane, whose threads started
-/// in the last minute add up to `recent_threads`.
+/// `all` running jobs whose threads started in the last minute add up to
+/// `recent_threads`.
 fn running(all: usize, recent_threads: usize) -> Running {
     Running {
         all,
-        in_lane: all,
         recent_threads,
     }
 }
@@ -182,7 +170,6 @@ fn the_load_holds_nothing_when_the_core_count_is_unknown() {
     let unknown = Limits {
         max_jobs: positive(4),
         cores: None,
-        reserve_lanes: false,
     };
     assert_eq!(admits(Some(&busy), &running(1, 0), &unknown), Ok(()));
 }
@@ -272,75 +259,27 @@ fn an_unreadable_disk_holds_nothing() {
 }
 
 #[test]
-fn with_a_priority_file_a_lane_waits_once_it_runs_all_but_one_place() {
-    let full_lane = Running {
-        all: 3,
-        in_lane: 3,
-        recent_threads: 0,
-    };
-    assert_eq!(
-        admits(Some(&calm()), &full_lane, &reserving(4, 16)),
-        Err(Hold::Lane { places: 3 })
-    );
-}
-
-#[test]
-fn with_a_priority_file_a_job_starts_in_the_lane_that_has_its_reserved_place() {
-    let other_lane = Running {
-        all: 3,
-        in_lane: 0,
-        recent_threads: 0,
-    };
-    assert_eq!(
-        admits(Some(&calm()), &other_lane, &reserving(4, 16)),
-        Ok(())
-    );
-}
-
-#[test]
-fn without_a_priority_file_one_lane_may_take_every_place() {
-    let full_lane = Running {
-        all: 3,
-        in_lane: 3,
-        recent_threads: 0,
-    };
-    assert_eq!(admits(Some(&calm()), &full_lane, &limits(4, 16)), Ok(()));
-}
-
-#[test]
-fn with_one_place_a_priority_file_reserves_nothing() {
-    assert_eq!(
-        admits(Some(&calm()), &running(0, 0), &reserving(1, 16)),
-        Ok(())
-    );
-}
-
-#[test]
-fn each_job_gets_the_cores_divided_by_max_jobs_and_a_fast_job_one_more() {
-    let limits = limits(4, 14);
-    assert_eq!(limits.parallelism(Lane::Normal), Threads::new(3));
-    assert_eq!(limits.parallelism(Lane::Fast), Threads::new(4));
+fn each_job_gets_the_cores_divided_by_max_jobs() {
+    assert_eq!(limits(4, 14).parallelism(), Threads::new(3));
 }
 
 #[test]
 fn each_job_gets_at_least_one_thread() {
-    assert_eq!(limits(8, 4).parallelism(Lane::Normal), Threads::new(1));
+    assert_eq!(limits(8, 4).parallelism(), Threads::new(1));
     let unknown = Limits {
         max_jobs: positive(2),
         cores: None,
-        reserve_lanes: false,
     };
-    assert_eq!(unknown.parallelism(Lane::Normal), Threads::new(1));
-    assert_eq!(unknown.parallelism(Lane::Fast), Threads::new(2));
+    assert_eq!(unknown.parallelism(), Threads::new(1));
 }
 
 #[test]
 fn the_queue_starts_waiting_jobs_in_the_order_they_arrived() {
     let now = std::time::Instant::now();
     let mut queue = Queue::default();
-    let first = queue.push("first", Lane::Normal);
-    let second = queue.push("second", Lane::Normal);
-    let third = queue.push("third", Lane::Normal);
+    let first = queue.push("first");
+    let second = queue.push("second");
+    let third = queue.push("third");
     assert_eq!(
         admitted(&mut queue, Some(&calm()), &limits(2, 16), now),
         [(first, 8), (second, 8)]
@@ -355,50 +294,12 @@ fn the_queue_starts_waiting_jobs_in_the_order_they_arrived() {
 }
 
 #[test]
-fn a_waiting_fast_job_starts_before_the_normal_jobs_that_arrived_earlier() {
-    let now = std::time::Instant::now();
-    let mut queue = Queue::default();
-    let running = queue.push("running", Lane::Normal);
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &limits(1, 16), now),
-        [(running, 16)]
-    );
-    let normal = queue.push("normal", Lane::Normal);
-    let fast = queue.push("fast", Lane::Fast);
-    assert_eq!(queue.ahead_of(fast), Some(0));
-    assert_eq!(queue.ahead_of(normal), Some(1));
-    assert_eq!(
-        queue.waiting().copied().collect::<Vec<_>>(),
-        ["fast", "normal"]
-    );
-    queue.remove(running);
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &limits(1, 16), now),
-        [(fast, 17)]
-    );
-}
-
-#[test]
-fn a_waiting_normal_job_starts_when_no_fast_job_waits() {
-    let now = std::time::Instant::now();
-    let mut queue = Queue::default();
-    let running = queue.push("running", Lane::Fast);
-    admitted(&mut queue, Some(&calm()), &limits(1, 16), now);
-    let normal = queue.push("normal", Lane::Normal);
-    queue.remove(running);
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &limits(1, 16), now),
-        [(normal, 16)]
-    );
-}
-
-#[test]
 fn the_queue_counts_each_job_started_in_the_last_minute_as_its_parallelism() {
     let start = std::time::Instant::now();
     let mut queue = Queue::default();
     let busy = reading(Pressure::Normal, 9.0);
-    let first = queue.push("first", Lane::Normal);
-    let second = queue.push("second", Lane::Normal);
+    let first = queue.push("first");
+    let second = queue.push("second");
     // 16 cores and 4 jobs give each job 4 threads. The first job starts
     // because nothing runs. A load of 9 and the first job's 4 project 13,
     // so the second starts, and with both the projection is 17.
@@ -406,7 +307,7 @@ fn the_queue_counts_each_job_started_in_the_last_minute_as_its_parallelism() {
         admitted(&mut queue, Some(&busy), &limits(4, 16), start),
         [(first, 4), (second, 4)]
     );
-    let third = queue.push("third", Lane::Normal);
+    let third = queue.push("third");
     assert!(admitted(&mut queue, Some(&busy), &limits(4, 16), start).is_empty());
     assert_eq!(
         queue.held(),
@@ -423,59 +324,13 @@ fn the_queue_counts_each_job_started_in_the_last_minute_as_its_parallelism() {
 }
 
 #[test]
-fn a_fast_job_on_a_machine_full_of_normal_jobs_starts_at_once() {
-    let now = std::time::Instant::now();
-    let mut queue = Queue::default();
-    for each in ["a", "b", "c"] {
-        queue.push(each, Lane::Normal);
-    }
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &reserving(4, 16), now).len(),
-        3
-    );
-    let normal = queue.push("normal", Lane::Normal);
-    assert!(
-        queue
-            .admit(Some(&calm()), &reserving(4, 16), now)
-            .is_empty()
-    );
-    assert_eq!(queue.held(), Some(Hold::Lane { places: 3 }));
-    let fast = queue.push("fast", Lane::Fast);
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &reserving(4, 16), now),
-        [(fast, 5)]
-    );
-    assert_eq!(queue.ahead_of(normal), Some(0));
-}
-
-#[test]
-fn a_normal_job_starts_when_the_fast_lane_waits_on_its_own_cap() {
-    let now = std::time::Instant::now();
-    let mut queue = Queue::default();
-    for each in ["a", "b", "c"] {
-        queue.push(each, Lane::Fast);
-    }
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &reserving(4, 32), now).len(),
-        3
-    );
-    let fast = queue.push("fast", Lane::Fast);
-    let normal = queue.push("normal", Lane::Normal);
-    assert_eq!(
-        admitted(&mut queue, Some(&calm()), &reserving(4, 32), now),
-        [(normal, 8)]
-    );
-    assert_eq!(queue.ahead_of(fast), Some(0));
-}
-
-#[test]
 fn a_finished_job_no_longer_adds_its_threads_to_the_load() {
     let now = std::time::Instant::now();
     let mut queue = Queue::default();
     let busy = reading(Pressure::Normal, 9.0);
-    let first = queue.push("first", Lane::Normal);
-    let second = queue.push("second", Lane::Normal);
-    let third = queue.push("third", Lane::Normal);
+    let first = queue.push("first");
+    let second = queue.push("second");
+    let third = queue.push("third");
     assert_eq!(
         admitted(&mut queue, Some(&busy), &limits(4, 16), now),
         [(first, 4), (second, 4)]
@@ -492,8 +347,8 @@ fn a_finished_job_no_longer_adds_its_threads_to_the_load() {
 fn the_queue_starts_the_next_job_when_a_running_job_is_removed() {
     let now = std::time::Instant::now();
     let mut queue = Queue::default();
-    let first = queue.push("first", Lane::Normal);
-    let second = queue.push("second", Lane::Normal);
+    let first = queue.push("first");
+    let second = queue.push("second");
     assert_eq!(
         admitted(&mut queue, Some(&calm()), &limits(1, 16), now),
         [(first, 16)]
@@ -511,9 +366,9 @@ fn the_queue_starts_the_next_job_when_a_running_job_is_removed() {
 fn a_removed_waiting_job_never_starts_and_the_jobs_behind_it_move_up() {
     let now = std::time::Instant::now();
     let mut queue = Queue::default();
-    let first = queue.push("first", Lane::Normal);
-    let second = queue.push("second", Lane::Normal);
-    let third = queue.push("third", Lane::Normal);
+    let first = queue.push("first");
+    let second = queue.push("second");
+    let third = queue.push("third");
     admitted(&mut queue, Some(&calm()), &limits(1, 16), now);
     assert_eq!(queue.ahead_of(third), Some(1));
     assert_eq!(queue.remove(second).map(|(job, _)| job), Some("second"));
@@ -529,8 +384,8 @@ fn a_removed_waiting_job_never_starts_and_the_jobs_behind_it_move_up() {
 fn the_queue_starts_one_job_under_pressure_when_nothing_runs() {
     let now = std::time::Instant::now();
     let mut queue = Queue::default();
-    let first = queue.push("first", Lane::Normal);
-    queue.push("second", Lane::Normal);
+    let first = queue.push("first");
+    queue.push("second");
     let warn = reading(Pressure::Warn, 1.0);
     assert_eq!(
         admitted(&mut queue, Some(&warn), &limits(4, 16), now),
@@ -547,14 +402,6 @@ fn each_hold_says_why_in_one_line() {
     assert_eq!(
         Hold::Full { max_jobs: 1 }.to_string(),
         "the daemon already runs 1 job, its most at once"
-    );
-    assert_eq!(
-        Hold::Lane { places: 1 }.to_string(),
-        "the job's lane already runs 1 job, and the last place stays open for the other lane"
-    );
-    assert_eq!(
-        Hold::Lane { places: 3 }.to_string(),
-        "the job's lane already runs 3 jobs, and the last place stays open for the other lane"
     );
     assert_eq!(
         Hold::Memory {
@@ -586,7 +433,7 @@ fn removing_a_running_job_returns_when_it_started_and_its_threads() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
     let at = std::time::Instant::now();
-    let id = queue.push("job", Lane::Normal);
+    let id = queue.push("job");
     admitted(&mut queue, None, &limits, at);
     assert_eq!(queue.remove(id), Some(("job", Some((at, Threads::new(8))))));
 }
@@ -594,99 +441,59 @@ fn removing_a_running_job_returns_when_it_started_and_its_threads() {
 #[test]
 fn removing_a_waiting_job_returns_no_start() {
     let mut queue = Queue::default();
-    let id = queue.push("job", Lane::Normal);
+    let id = queue.push("job");
     assert_eq!(queue.remove(id), Some(("job", None)));
 }
 
 #[test]
 fn removing_a_job_the_queue_does_not_hold_returns_nothing() {
     let mut queue: Queue<&str> = Queue::default();
-    let id = queue.push("job", Lane::Normal);
+    let id = queue.push("job");
     queue.remove(id);
     assert_eq!(queue.remove(id), None);
 }
 
 #[test]
-fn a_seated_job_fills_a_place_without_waiting() {
+fn a_job_started_now_fills_a_place_without_waiting() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
     let at = std::time::Instant::now();
-    queue.seat("seated", Lane::Normal, Threads::new(8), at, &limits);
-    assert_eq!(queue.running().collect::<Vec<_>>(), vec![&"seated"]);
+    queue.start_now("now", Threads::new(8), at, &limits);
+    assert_eq!(queue.running().collect::<Vec<_>>(), vec![&"now"]);
     assert_eq!(queue.waiting().count(), 0);
-    let second = queue.push("second", Lane::Normal);
-    queue.push("third", Lane::Normal);
+    let second = queue.push("second");
+    queue.push("third");
     assert_eq!(admitted(&mut queue, None, &limits, at), [(second, 8)]);
     assert_eq!(queue.held(), Some(Hold::Full { max_jobs: 2 }));
 }
 
 #[test]
-fn a_seat_past_max_jobs_holds_new_jobs_until_it_leaves() {
+fn a_job_started_now_past_max_jobs_holds_new_jobs_until_it_leaves() {
     let mut queue = Queue::default();
     let limits = limits(1, 16);
     let at = std::time::Instant::now();
-    let first = queue.seat("first", Lane::Normal, Threads::new(16), at, &limits);
-    let second = queue.seat("second", Lane::Normal, Threads::new(16), at, &limits);
+    let first = queue.start_now("first", Threads::new(16), at, &limits);
+    let second = queue.start_now("second", Threads::new(16), at, &limits);
     assert_eq!(queue.running().count(), 2);
-    let waiting = queue.push("waiting", Lane::Normal);
+    let waiting = queue.push("waiting");
     assert!(admitted(&mut queue, None, &limits, at).is_empty());
     assert_eq!(queue.held(), Some(Hold::Full { max_jobs: 1 }));
     queue.remove(first);
     assert!(admitted(&mut queue, None, &limits, at).is_empty());
     assert_eq!(queue.held(), Some(Hold::Full { max_jobs: 1 }));
-    // The twin: the same job starts once the last seat has left.
+    // The twin: the same job starts once the last running job has left.
     queue.remove(second);
     assert_eq!(admitted(&mut queue, None, &limits, at), [(waiting, 16)]);
 }
 
 #[test]
-fn a_seat_younger_than_recent_adds_its_threads_to_the_load() {
-    let mut queue = Queue::default();
-    let limits = limits(8, 16);
-    let busy = reading(Pressure::Normal, 14.0);
-    let at = std::time::Instant::now();
-    queue.seat("seated", Lane::Normal, Threads::new(2), at, &limits);
-    queue.push("waiting", Lane::Normal);
-    let young = at + RECENT - Duration::from_secs(1);
-    assert!(admitted(&mut queue, Some(&busy), &limits, young).is_empty());
-    assert_eq!(
-        queue.held(),
-        Some(Hold::Load {
-            projected: 16.0,
-            cores: 16
-        })
-    );
-}
-
-#[test]
-fn a_seat_older_than_recent_adds_nothing_to_the_load() {
-    let mut queue = Queue::default();
-    let limits = limits(8, 16);
-    let busy = reading(Pressure::Normal, 14.0);
-    let at = std::time::Instant::now();
-    queue.seat("seated", Lane::Normal, Threads::new(2), at, &limits);
-    let waiting = queue.push("waiting", Lane::Normal);
-    let old = at + RECENT + Duration::from_secs(1);
-    assert_eq!(
-        admitted(&mut queue, Some(&busy), &limits, old),
-        [(waiting, 2)]
-    );
-}
-
-#[test]
-fn a_seat_counts_at_most_the_threads_of_one_grant() {
+fn a_job_started_now_counts_at_most_the_threads_of_one_grant() {
     let mut queue = Queue::default();
     let limits = limits(8, 16);
     let busy = reading(Pressure::Normal, 13.0);
     let at = std::time::Instant::now();
-    queue.seat(
-        "seated",
-        Lane::Normal,
-        Threads::new(usize::MAX),
-        at,
-        &limits,
-    );
-    let waiting = queue.push("waiting", Lane::Normal);
+    queue.start_now("now", Threads::new(usize::MAX), at, &limits);
+    let waiting = queue.push("waiting");
     // A load of 13 and one grant's 2 threads project 15 of 16 cores.
     assert_eq!(
         admitted(&mut queue, Some(&busy), &limits, at),
@@ -695,32 +502,11 @@ fn a_seat_counts_at_most_the_threads_of_one_grant() {
 }
 
 #[test]
-fn seated_jobs_list_in_the_order_they_started() {
-    let mut queue = Queue::default();
-    let limits = limits(4, 16);
-    let at = std::time::Instant::now();
-    queue.push("granted", Lane::Normal);
-    admitted(&mut queue, None, &limits, at + Duration::from_secs(5));
-    queue.seat(
-        "late",
-        Lane::Normal,
-        Threads::new(1),
-        at + Duration::from_secs(9),
-        &limits,
-    );
-    queue.seat("early", Lane::Normal, Threads::new(1), at, &limits);
-    assert_eq!(
-        queue.running().copied().collect::<Vec<_>>(),
-        ["early", "granted", "late"]
-    );
-}
-
-#[test]
 fn the_running_jobs_list_their_numbers_and_when_they_started() {
     let mut queue = Queue::default();
     let limits = limits(2, 16);
     let at = std::time::Instant::now();
-    let id = queue.push("job", Lane::Normal);
+    let id = queue.push("job");
     admitted(&mut queue, None, &limits, at);
     assert_eq!(
         queue.running_since().collect::<Vec<_>>(),

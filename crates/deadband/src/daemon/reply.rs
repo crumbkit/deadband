@@ -1,5 +1,4 @@
-//! The grant, queued and beat replies that the daemon writes to jobs'
-//! clients.
+//! The grant and queued replies that the daemon writes to jobs' clients.
 //! A thread decides each reply under the queue lock and collects it in
 //! [`Replies`], and [`deliver`] writes the replies after the thread has
 //! released the lock, so a client that does not read never holds the lock.
@@ -12,11 +11,7 @@
 //! delays no other thread.
 //!
 //! A failed grant frees its job's place, as a client that has gone does, and
-//! the daemon then shuts the failed reply's connection down. A client that
-//! had read no queued reply, or that reads a partial line, starts its job at
-//! once. A client that had read a queued reply asks again every 100 ms for
-//! up to 5 seconds, so a daemon that is still serving queues it again, and
-//! it starts its job once no daemon has kept it for those 5 seconds.
+//! the daemon then shuts the failed reply's connection down.
 
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -42,26 +37,15 @@ impl State {
                 return replies;
             }
             for (id, threads) in started {
-                self.count_started(id);
                 let stream = self
                     .queue
                     .running_job(id)
                     .map(|job| Arc::clone(&job.stream));
                 match stream {
                     Some(stream) => replies.grant(id, stream, Reply::Granted { threads }),
-                    None => self.record(id, None, None),
+                    None => self.record(id, None),
                 }
             }
-        }
-    }
-
-    /// Adds a [`Reply::Beat`] to `replies` for each waiting job whose client
-    /// asked for beats, which tells the client that the daemon still serves
-    /// its queue. A beat that cannot be written is handled as a queued reply
-    /// is.
-    pub(super) fn beat(&self, replies: &mut Replies) {
-        for waiter in self.queue.waiting().filter(|waiter| waiter.job.beats) {
-            replies.tell(Arc::clone(&waiter.stream), Reply::Beat);
         }
     }
 }
@@ -121,7 +105,7 @@ pub(super) fn deliver(shared: &Shared, mut replies: Replies) {
             |_| Replies::default(),
             |mut state| {
                 for id in failed.iter().filter_map(|outgoing| outgoing.granted) {
-                    state.record(id, None, None);
+                    state.record(id, None);
                 }
                 state.grant()
             },

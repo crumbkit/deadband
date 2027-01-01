@@ -10,18 +10,14 @@ pub mod daemon;
 pub mod environment;
 mod file_id;
 mod files;
-pub mod history;
 pub mod job;
 mod lock;
 pub mod name;
-pub mod priority;
 pub mod probe;
 pub mod protocol;
-pub mod reclaim;
 pub mod serve;
 pub mod socket;
 mod spawn;
-pub mod stuck;
 #[cfg(test)]
 mod testing;
 pub mod throttle;

@@ -42,13 +42,13 @@ const SHARED_DIRECTORY: &str = "/tmp";
 pub const VARIABLES: &[Variable] = &[
     Variable {
         name: "DEADBAND_SOCKET",
-        purpose: "the path of the daemon's socket, which the daemon, `run` and `status` all use",
+        purpose: "the path of the daemon's socket, which the daemon, `run`, `status` and `top` all use",
         form: "a file path",
         absent: "deadband reads DEADBAND_SOCKET_DIR",
     },
     Variable {
         name: "DEADBAND_SOCKET_DIR",
-        purpose: "the directory that holds `deadband.sock`, for a daemon and its callers that are not the launchd daemon",
+        purpose: "the directory that holds `deadband.sock`, for a daemon and its callers that do not use the default socket",
         form: "a directory path",
         absent: "on macOS deadband uses the directory that `getconf DARWIN_USER_TEMP_DIR` prints, which it reads with `confstr`, and when that fails it reads TMPDIR",
     },

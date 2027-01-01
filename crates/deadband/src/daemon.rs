@@ -2,16 +2,16 @@
 //! disk that holds the home directory, and starts waiting jobs as
 //! [`admit`](crate::admit) allows.
 //!
-//! The daemon runs one thread that samples the probe every
-//! [`SAMPLE_EVERY`], one thread per connection, and one thread in
-//! the `watch` module that flags jobs with no activity. Each thread that changes
-//! the queue or the pressure starts every job that the admission rule then
-//! lets start, under the one lock that guards the queue, and writes
+//! The daemon runs one thread that samples the probe every [`SAMPLE_EVERY`],
+//! a watchdog thread that notices when a reading goes stale, and one thread
+//! per connection. Each thread that changes the queue or the pressure starts
+//! every job that the admission rule then lets start, under the one lock
+//! that guards the queue, and writes
 //! [`Reply::Granted`](crate::protocol::Reply::Granted) to that job's client
 //! after it releases the lock, as the `reply` module describes. The daemon
 //! never starts, stops or signals a job; each client runs its own job.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
@@ -20,39 +20,34 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use self::alive::{Ending, age, passing, unstarted, wait_for_connection};
-use self::reading::{priority_active, read_machine};
-use self::reclaims::{Reclaims, start_reclaim};
+use self::liveness::{Ending, age, passing, unstarted, wait_for_connection};
+use self::reading::read_machine;
 use self::reply::deliver;
 use self::timeline::Ended;
-use crate::admit::{Hold, JobId, Limits, Queue, Reading, disk_critical};
-use crate::history::{Arrival, Recorder, Tally};
+use crate::admit::{Limits, Queue, Reading};
 use crate::lock::Poisoned;
-use crate::probe::{Pressure, Probe};
+use crate::probe::Probe;
 use crate::protocol::Job;
-use crate::reclaim::{Reclaimed, Resource, Watch};
 use crate::spawn;
 
-mod alive;
 mod bind;
+mod liveness;
 mod reading;
-mod reclaims;
 mod reply;
 mod seat;
 mod settings;
 #[cfg(test)]
 mod tests;
 mod timeline;
-mod watch;
 
+pub(crate) use self::bind::private_directory;
 #[cfg(test)]
 pub(crate) use self::bind::refusal_as;
 pub use self::bind::{
     Bound, DAEMON_RUNNING, DirectoryFault, SOCKET_DIRECTORY, SOCKET_UNUSABLE, Unbound, bind,
     lock_path, raise_descriptor_limit,
 };
-pub(crate) use self::bind::{make_state_dir, private_directory};
-pub use self::settings::{Settings, Watching, default_max_jobs};
+pub use self::settings::{Settings, default_max_jobs};
 
 /// How often the daemon samples the probe.
 pub const SAMPLE_EVERY: Duration = Duration::from_secs(1);
@@ -83,11 +78,6 @@ struct Waiter {
     stream: Arc<UnixStream>,
     /// When the job asked to start.
     queued: Instant,
-    /// What the history line needs from the job's arrival, or `None` when
-    /// the daemon records no job.
-    arrival: Option<Arrival>,
-    /// How many jobs were ahead of it when it asked.
-    ahead: usize,
 }
 
 /// What the threads of the daemon share.
@@ -96,55 +86,30 @@ struct State {
     queue: Queue<Waiter>,
     /// The latest reading of the machine, or `None` when the probe failed.
     reading: Option<Reading>,
-    /// When the sampler stored `reading`.
+    /// When the sampler last stored `reading`.
     read_at: Instant,
-    /// Whether the log has said that the reading went stale.
+    /// Whether the watchdog has logged that `reading` went stale.
     stale_noted: bool,
-    /// Whether the priority file held an entry at the latest reading.
-    reserve_lanes: bool,
     /// How the daemon admits jobs.
     settings: Settings,
-    /// When the daemon last reclaimed and whether a reclaim runs.
-    watch: Watch,
-    /// The last reclaim, for `deadband status`.
-    reclaimed: Option<Reclaimed>,
-    /// The reclaims of the last ten minutes, for `deadband top`.
-    reclaims: Reclaims,
     /// When the daemon started.
     up: Instant,
     /// The jobs that have ended, the oldest first.
     ended: VecDeque<Ended>,
-    /// What the daemon knows of the watched jobs.
-    stuck: watch::Watched,
-    /// The handle on the writer of the history file, or `None` when the
-    /// daemon records no job.
-    recorder: Option<Recorder>,
-    /// The machine's figures across each running job's run.
-    tallies: HashMap<JobId, Tally>,
-    /// When the daemon last wrote a machine line.
-    machine_at: Instant,
 }
 
 impl State {
     /// Returns the state of a daemon that starts now and has no job.
-    fn new(settings: Settings, reading: Option<Reading>, reserve_lanes: bool) -> Self {
+    fn new(settings: Settings, reading: Option<Reading>) -> Self {
         let now = std::time::Instant::now();
         Self {
             queue: Queue::default(),
             reading,
             read_at: now,
             stale_noted: false,
-            reserve_lanes,
             settings,
-            watch: Watch::default(),
-            reclaimed: None,
-            reclaims: Reclaims::default(),
             up: now,
             ended: VecDeque::new(),
-            stuck: watch::Watched::default(),
-            recorder: None,
-            tallies: HashMap::new(),
-            machine_at: now,
         }
     }
 
@@ -153,34 +118,7 @@ impl State {
         Limits {
             max_jobs: self.settings.max_jobs,
             cores: self.settings.cores,
-            reserve_lanes: self.reserve_lanes,
         }
-    }
-
-    /// Notes that the reclaim that began did not run, so the rule rests
-    /// the resource and the history shows nothing of it.
-    fn skip_reclaim(&mut self) {
-        self.watch.skipped(std::time::Instant::now());
-        self.reclaims.finish();
-    }
-
-    /// Feeds the latest reading and hold to the reclaim rule, and returns
-    /// what to reclaim now. Memory counts as short while pressure is above
-    /// normal or a job waits for memory.
-    fn reclaim_now(&mut self) -> Option<Resource> {
-        let reading = self.reading.as_ref();
-        let memory_short = reading.is_some_and(|reading| reading.pressure != Pressure::Normal)
-            || matches!(self.queue.held(), Some(Hold::Memory { .. }));
-        let disk_short = reading
-            .and_then(|reading| reading.disk)
-            .is_some_and(|disk| disk_critical(&disk));
-        let now = std::time::Instant::now();
-        let resource = self
-            .watch
-            .observe(&self.settings.reclaim, memory_short, disk_short, now)?;
-        self.reclaims
-            .begin(resource.need(&self.settings.reclaim), now);
-        Some(resource)
     }
 }
 
@@ -202,17 +140,16 @@ pub fn note(log: &Log, line: fmt::Arguments<'_>) {
 
 /// Serves clients on the listener of `bound` until accepting a connection
 /// fails in a way that another try cannot fix, the socket file at the
-/// listener's path or the lock file that `bound` holds is gone or replaced, the sampler panics, a
-/// thread panicked while it held the state lock, or the operating
-/// system refuses the sampler's, the watchdog's or a connection's thread,
-/// and returns the reason as an error. It samples `probe` every
+/// listener's path or the lock file that `bound` holds is gone or replaced,
+/// the sampler panics, a thread panicked while it held the state lock, or
+/// the operating system refuses the sampler's, watchdog's or a connection's
+/// thread, and returns the reason as an error. It samples `probe` every
 /// `settings.sample_every`, and checks the socket file and the lock file
-/// once every 60 samples. The caller ends its process then, so
-/// that launchd starts a new daemon and the clients start their jobs at once.
+/// once every 60 samples (and whenever the reading goes stale).
 ///
 /// A failed accept that can pass, such as running out of descriptors or a
-/// client that gave up while it connected, is logged, and the daemon
-/// accepts again after 100 ms.
+/// client that gave up while it connected, is logged when failures start
+/// and when they clear, and the daemon accepts again after 100 ms.
 pub fn serve<P: Probe + Clone + Send + 'static>(
     bound: &Bound,
     probe: P,
@@ -221,42 +158,53 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
 ) -> io::Error {
     let listener = &bound.listener;
     let reading = read_machine(&probe, &settings, log, None);
-    let reserve_lanes = priority_active(settings.priority_file.as_deref());
-    let recorder = settings
-        .history
-        .clone()
-        .and_then(|directory| Recorder::start(directory, log));
     let every = settings.sample_every;
-    let mut state = State::new(settings, reading, reserve_lanes);
-    state.recorder = recorder;
-    let shared: Shared = Arc::new(Mutex::new(state));
-    // The sampler stops when `serve` returns and drops `_stop`.
-    let (_stop, stopped) = mpsc::channel::<()>();
+    let shared: Shared = Arc::new(Mutex::new(State::new(settings, reading)));
+    // The sampler and watchdog stop when `serve` returns and drop their senders.
+    let (_stop_sampler, stopped_sampler) = mpsc::channel::<()>();
+    let (_stop_age, stopped_age) = mpsc::channel::<()>();
+    let (reason, ends) = mpsc::channel::<String>();
+    let ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason);
     let sampler = Arc::clone(&shared);
     let sampler_log = Arc::clone(log);
-    let (_watching, watch_stopped) = mpsc::channel::<()>();
-    let _on_stuck = watch::start(&shared, probe.clone(), watch_stopped, log);
-    let (reason, ends) = mpsc::channel::<String>();
-    let watchdog_ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason.clone());
-    let ending = Ending::new(listener, Some(Arc::clone(&bound.lock)), reason).trimming(log);
+    let sampler_ending = ending.clone();
     let sampling = spawn::thread("deadband-sampler", move || {
-        sample(&sampler, &probe, &stopped, &sampler_log, ending);
+        sample(
+            &sampler,
+            &probe,
+            &stopped_sampler,
+            &sampler_log,
+            sampler_ending,
+        );
     });
     if let Err(error) = sampling {
         return unstarted("sampler", &error);
     }
-    let (_aging, aged) = mpsc::channel::<()>();
-    let watchdog = Arc::clone(&shared);
-    let watchdog_log = Arc::clone(log);
-    let aging = spawn::thread("deadband-age", move || {
-        age(&watchdog, &aged, &watchdog_log, watchdog_ending);
+    let aged = Arc::clone(&shared);
+    let age_log = Arc::clone(log);
+    let watching = spawn::thread("deadband-age", move || {
+        age(&aged, &stopped_age, &age_log, ending);
     });
-    if let Err(error) = aging {
+    if let Err(error) = watching {
         return unstarted("watchdog", &error);
     }
     if let Err(error) = listener.set_nonblocking(true) {
         return error;
     }
+    accept_loop(listener, &shared, every, &ends, log)
+}
+
+/// Accepts connections on `listener` until a permanent error occurs or
+/// `ends` delivers a stop reason. Logs passing accept failures only when
+/// failures start and when they clear.
+fn accept_loop(
+    listener: &std::os::unix::net::UnixListener,
+    shared: &Shared,
+    every: Duration,
+    ends: &mpsc::Receiver<String>,
+    log: &Log,
+) -> io::Error {
+    let mut accept_failing = false;
     loop {
         if let Ok(reason) = ends.try_recv() {
             return io::Error::other(reason);
@@ -266,10 +214,14 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
         }
         match listener.accept() {
             Ok((stream, _)) => {
+                if accept_failing {
+                    accept_failing = false;
+                    note(log, format_args!("accepting connections works again"));
+                }
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }
-                let shared = Arc::clone(&shared);
+                let shared = Arc::clone(shared);
                 // A refused thread drops `stream`, so its client sees the
                 // daemon close and starts its job.
                 let serving = spawn::thread("deadband-connection", move || {
@@ -281,10 +233,15 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
             Err(error) if passing(&error) => {
-                note(
-                    log,
-                    format_args!("accepting a connection failed: {error}; the daemon tries again"),
-                );
+                if !accept_failing {
+                    accept_failing = true;
+                    note(
+                        log,
+                        format_args!(
+                            "accepting a connection failed: {error}; the daemon tries again"
+                        ),
+                    );
+                }
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "the backoff after a failed accept, whose failure has no event to wait on; ACCEPT_BACKOFF names it"
@@ -298,12 +255,9 @@ pub fn serve<P: Probe + Clone + Send + 'static>(
 
 /// Samples `probe` every `sample_every` and starts the jobs that the new
 /// reading admits, until `stopped` receives or disconnects or `ending`
-/// says the daemon should stop. A panic here drops `ending`, and a
+/// says the daemon should stop. A panic here drops `_guard`, and a
 /// poisoned state lock sends its reason, and either tells the accept loop
 /// to stop.
-///
-/// The probe has no event to wait on, so the sampler polls it. The wait
-/// is a timed receive on the daemon's stop channel.
 fn sample(
     shared: &Shared,
     probe: &impl Probe,
@@ -311,6 +265,7 @@ fn sample(
     log: &Log,
     mut ending: Ending,
 ) {
+    let _guard = ending.sampler_guard();
     let Ok(every) = lock(shared).map(|state| state.settings.sample_every) else {
         return ending.poisoned();
     };
@@ -324,31 +279,14 @@ fn sample(
             return ending.poisoned();
         };
         let reading = read_machine(probe, &settings, log, Some(before));
-        let reserve_lanes = priority_active(settings.priority_file.as_deref());
         let Ok(mut state) = lock(shared) else {
             return ending.poisoned();
         };
         state.reading = reading;
         state.read_at = std::time::Instant::now();
         state.stale_noted = false;
-        state.reserve_lanes = reserve_lanes;
-        state.observe();
         let replies = state.grant();
-        state.write_machine(std::time::Instant::now());
-        let reclaim = state.reclaim_now().map(|resource| {
-            let config = state.settings.reclaim.clone();
-            let lock_directory = state.settings.history.clone();
-            (
-                config,
-                lock_directory,
-                resource,
-                state.watch.quiet(resource),
-            )
-        });
         drop(state);
         deliver(shared, replies);
-        if let Some((config, lock_directory, resource, quiet)) = reclaim {
-            start_reclaim(shared, config, lock_directory, resource, quiet, log);
-        }
     }
 }

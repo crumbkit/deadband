@@ -1,17 +1,15 @@
 //! Admission for a program that starts a job: the steps `deadband run` takes
 //! before it starts one, as one call that another program can make.
 //!
-//! [`admit`] decides the job's lane, asks the daemon whether the job may
-//! start, waits while the daemon holds it, and returns an [`Admitted`] that
-//! gives the job's parallelism variables. When the daemon cannot be asked,
-//! the job starts at once with the default share of the cores, and the line
-//! passed to `notify` says why. A daemon that is missing, gone or slow to
-//! answer does not block a job: the daemon has 2 seconds to take the request
-//! and send its whole first answer. Once the daemon has queued a job,
-//! `admit` asks for beats and waits for the grant while a line arrives at
-//! least every [`BEAT_SILENCE`](client::BEAT_SILENCE); a daemon of an
-//! earlier release sends none, and `admit` then waits with no deadline. The
-//! wait cannot be cancelled.
+//! [`admit`] asks the daemon whether the job may start, waits while the
+//! daemon holds it, and returns an [`Admitted`] that gives the job's
+//! parallelism variables. When the daemon cannot be asked, or closes the
+//! connection while the job waits, the job starts at once with the default
+//! share of the cores, and the line passed to `notify` says why. A daemon
+//! that is missing, gone or slow to answer does not block a job: the daemon
+//! has 2 seconds to take the `Ask` request and send its first answer
+//! (`Granted` or `Queued`). Once `Queued` arrives, a waiting job waits
+//! without a deadline until the daemon grants it or closes the connection.
 //!
 //! The job's `pid` in the daemon's listing is the calling process's id
 //! (`std::process::id()`). A program that holds the lease for a child
@@ -24,18 +22,14 @@
 //! to report goes to the `notify` callback, and the caller chooses where
 //! the line goes.
 
-use std::io;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::ExitStatus;
 
-use crate::admit::{Hold, Lane, Limits, Threads};
-pub use crate::client::Notices;
+use crate::admit::{Hold, Limits, Threads};
 use crate::client::{self, ANSWER_WITHIN, Admission, Lease};
 use crate::daemon;
 use crate::environment::Environment;
-use crate::priority;
-use crate::probe::ChildUsage;
 use crate::protocol::{Job, Label, job_cwd};
 use crate::throttle::{self, NORMAL_NICE};
 
@@ -47,11 +41,8 @@ mod tests;
 pub struct Asked<'a> {
     /// The path of the daemon's socket.
     pub socket: &'a Path,
-    /// What deadband read from the environment. The priority file is
-    /// matched against `environment.cwd`, so a long-lived program that
-    /// starts a job in another directory must pass an `Environment` whose
-    /// `cwd` is the job's directory. `environment.preset` records the
-    /// parallelism variables the program had when it read its
+    /// What deadband read from the environment. `environment.preset`
+    /// records the parallelism variables the program had when it read its
     /// environment, so a job that is given its own value for one of them
     /// needs that variable in `preset`, or `admit` overwrites it.
     pub environment: &'a Environment,
@@ -65,14 +56,6 @@ pub struct Asked<'a> {
     /// job, or `None` to let the daemon find it by walking up from
     /// `environment.cwd` to a directory that holds `.deadband-workspace`.
     pub workspace: Option<&'a str>,
-    /// The lane the job waits in, or `None` to take the fast lane when the
-    /// priority file matches the job and the normal lane otherwise.
-    pub lane: Option<Lane>,
-    /// Where the lines that say a job is stuck, or active again, go. Passing
-    /// one says that the calling process is the job's parent, so the daemon
-    /// watches its process tree. A program that holds the lease for a job
-    /// that is not its child passes `None`, and the job is not watched.
-    pub notices: Option<&'a Notices>,
 }
 
 /// A job that may start, with the lease that counts it as running.
@@ -84,42 +67,33 @@ pub struct Asked<'a> {
 pub struct Admitted {
     /// The daemon's grant, or `None` when the job starts without one.
     lease: Option<Lease>,
-    /// The lane the job waits in, or `None` when `admit` asked nothing.
-    lane: Option<Lane>,
+    /// Whether admission ran (false when `DEADBAND_HELD` or
+    /// `DEADBAND_BYPASS` skipped it).
+    asked: bool,
     /// The variables the job starts with.
     variables: Vec<(&'static str, String)>,
 }
 
 impl Admitted {
-    /// Returns the lane the job was admitted in, or `None` when the job
-    /// runs inside a granted job or bypasses admission, so `admit` asked
-    /// nothing.
-    #[must_use]
-    pub const fn lane(&self) -> Option<Lane> {
-        self.lane
-    }
-
     /// Returns the variables to start the job with: the threads in each
     /// parallelism variable that the caller did not set, and
     /// `DEADBAND_HELD` when the daemon granted the job or [`start_now`]
-    /// started it. The list is empty
-    /// when `admit` asked nothing.
+    /// started it. The list is empty when `admit` asked nothing.
     #[must_use]
     pub fn variables(&self) -> &[(&'static str, String)] {
         &self.variables
     }
 
-    /// Lowers the calling process to nice 5 when the job is in the normal
-    /// lane, and reports in one line to `notify` when that fails. A process
-    /// that already runs at a higher nice value stays where it is. A job
-    /// started afterwards inherits the priority. It does nothing for a job
-    /// in the fast lane or one that asked nothing.
+    /// Lowers the calling process to nice 5 when admission ran, and reports
+    /// in one line to `notify` when that fails. A process that already runs
+    /// at a higher nice value stays where it is. A job started afterwards
+    /// inherits the priority. It does nothing when `admit` asked nothing.
     ///
     /// Lowering is the caller's choice, and it lowers the calling process
     /// itself, for the rest of its life: a program that lowers its own
     /// priority should do so in a process of its own, as `deadband run` does.
     pub fn lower_priority(&self, notify: &mut impl FnMut(&str)) {
-        if self.lane != Some(Lane::Normal) {
+        if !self.asked {
             return;
         }
         if let Err(error) = throttle::lower_own_priority(NORMAL_NICE) {
@@ -145,14 +119,6 @@ impl Admitted {
             lease.end_status(status);
         }
     }
-
-    /// Tells the daemon how the job ended, as [`Admitted::end_status`]
-    /// does, and what the kernel reported of the job's children.
-    pub fn end_measured(self, status: ExitStatus, usage: Option<ChildUsage>) {
-        if let Some(lease) = self.lease {
-            lease.end_measured(status, usage);
-        }
-    }
 }
 
 /// Returns the line that says why a job waits behind `ahead` jobs, with
@@ -169,47 +135,16 @@ fn waits(ahead: usize, held: Option<Hold>, skip: &str) -> String {
     }
 }
 
-/// Returns the lane of the job: the one the caller named, or the fast lane
-/// when the priority file matches the job. A priority file that cannot be
-/// read matches nothing, and `notify` receives why.
-fn lane_of(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Lane {
-    if let Some(lane) = asked.lane {
-        return lane;
-    }
-    let environment = asked.environment;
-    let Some(file) = environment.priority_file() else {
-        return Lane::Normal;
-    };
-    let words = match crate::files::read_to_string(&file) {
-        Ok(words) => words,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Lane::Normal,
-        Err(error) => {
-            notify(&format!(
-                "deadband could not read {}: {error}, so the job takes the normal lane",
-                file.display()
-            ));
-            return Lane::Normal;
-        }
-    };
-    priority::lane(
-        &words,
-        asked.label,
-        environment.cwd.as_deref(),
-        environment.home.as_deref(),
-    )
-}
-
 /// Asks the daemon to admit the job `asked` describes, and waits until it
 /// does.
 ///
 /// When the daemon cannot be asked, the job starts at once and `notify`
 /// receives why in one line. A job that starts without a grant still gets
 /// the default share of the cores: the cores divided by the default most
-/// jobs, at least 1 thread, and one more thread in the fast lane. On a
-/// machine with 4 or fewer cores the default allows one job at once, so the
-/// share is every core. A job inside a granted job, or one that asks to
-/// bypass admission, starts at once: `admit` asks nothing, reports nothing
-/// and returns no lease, lane or variables.
+/// jobs, and at least 1 thread. On a machine with 4 or fewer cores the
+/// default allows one job at once, so the share is every core. A job inside
+/// a granted job, or one that asks to bypass admission, starts at once:
+/// `admit` asks nothing, reports nothing and returns no lease or variables.
 pub fn admit(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
     admit_saying(asked, "", notify)
 }
@@ -224,11 +159,9 @@ pub(crate) fn admit_saying(
     if asks_nothing(asked.environment) {
         return UNASKED;
     }
-    let lane = lane_of(asked, notify);
-    let job = job(asked, lane);
+    let job = job(asked);
     let queued = |ahead: usize, held: Option<Hold>| notify(&waits(ahead, held, skip));
-    let lease = match client::ask_noticed(asked.socket, &job, ANSWER_WITHIN, queued, asked.notices)
-    {
+    let lease = match client::ask(asked.socket, &job, ANSWER_WITHIN, queued) {
         Admission::Granted(lease) => Some(lease),
         Admission::Open(unasked) => {
             notify(&format!("{unasked}, so the job starts now"));
@@ -238,11 +171,11 @@ pub(crate) fn admit_saying(
     let environment = asked.environment;
     let variables = match &lease {
         Some(lease) => environment.job_variables(lease.threads().get(), true),
-        None => environment.job_variables(default_threads(asked, lane).get(), false),
+        None => environment.job_variables(default_threads(asked).get(), false),
     };
     Admitted {
         lease,
-        lane: Some(lane),
+        asked: true,
         variables,
     }
 }
@@ -261,9 +194,8 @@ pub fn start_now(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
     if asks_nothing(asked.environment) {
         return UNASKED;
     }
-    let lane = lane_of(asked, notify);
-    let threads = default_threads(asked, lane);
-    let lease = match client::start(asked.socket, job(asked, lane), threads, asked.notices) {
+    let threads = default_threads(asked);
+    let lease = match client::start(asked.socket, job(asked), threads) {
         Ok(lease) => Some(lease),
         Err(untold) => {
             notify(&format!("{untold}, so no daemon counts the job"));
@@ -272,7 +204,7 @@ pub fn start_now(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
     };
     Admitted {
         lease,
-        lane: Some(lane),
+        asked: true,
         variables: asked.environment.job_variables(threads.get(), true),
     }
 }
@@ -280,7 +212,7 @@ pub fn start_now(asked: &Asked<'_>, notify: &mut impl FnMut(&str)) -> Admitted {
 /// The job that starts at once and that the daemon hears nothing of.
 const UNASKED: Admitted = Admitted {
     lease: None,
-    lane: None,
+    asked: false,
     variables: Vec::new(),
 };
 
@@ -292,28 +224,23 @@ const fn asks_nothing(environment: &Environment) -> bool {
 
 /// Returns the threads of a job that starts without a grant: its share of
 /// the cores under the default most jobs.
-fn default_threads(asked: &Asked<'_>, lane: Lane) -> Threads {
+fn default_threads(asked: &Asked<'_>) -> Threads {
     let limits = Limits {
         max_jobs: daemon::default_max_jobs(asked.cores),
         cores: asked.cores,
-        reserve_lanes: false,
     };
-    limits.parallelism(lane)
+    limits.parallelism()
 }
 
-/// Returns the job that `asked` describes in `lane`, as the daemon hears of
-/// it.
-fn job(asked: &Asked<'_>, lane: Lane) -> Job {
+/// Returns the job that `asked` describes, as the daemon hears of it.
+fn job(asked: &Asked<'_>) -> Job {
     Job {
         label: Label::new(asked.label),
         pid: std::process::id(),
         command: asked.command.to_owned(),
-        lane,
-        watched: asked.notices.is_some(),
         cwd: asked.environment.cwd.as_deref().map(job_cwd),
         workspace: asked.workspace.map(Label::new),
         short: None,
         id: None,
-        beats: true,
     }
 }

@@ -6,6 +6,44 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Restart the running daemon (`brew services restart deadband`) after
+  upgrading. `Request::Now` accepts the older `"seat"` wire tag so older
+  clients are still counted without retrying.
+- Former `deadband service install` users should unload and remove the old
+  agent (`launchctl bootout gui/$(id -u)/io.github.crumbkit.deadband` and
+  `rm ~/Library/LaunchAgents/io.github.crumbkit.deadband.plist`) before
+  running `brew services start deadband`.
+- A daemon restart closes open Unix socket connections: queued jobs fail
+  open and start immediately, and running jobs keep running with their own
+  exit codes without reseating.
+
+### Removed
+
+- Removed `history` (`jobs.jsonl` writer, rotation, `probe::child_usage`,
+  `Request::Done::usage`, `warm_dirs`, `kind_tools`).
+- Removed the `stuck` process-tree watcher, `/bin/ps` census, `on_stuck`
+  hook, macOS `libproc` walker, `Reply::Stuck`/`Reply::Active`,
+  `deadband::job::stuck`/`deadband::job::unreadable`, and `regex-lite`.
+- Removed `reclaim` (reclaimers, `config.toml` loading, `deadband/config/v1`
+  schema, reclaim views in `deadband top`, `toml`, `jiff`, and crumbkit's
+  `toml` feature).
+- Removed `deadband service install|uninstall`, `launchctl` management, the
+  six `deadband::service::*` error codes, `Status::daemon_state`, and
+  `crumbkit-process`. Use `brew services start deadband` or a launchd plist.
+- Removed `priority` lanes (`~/.config/deadband/priority`, `--lane`, `Lane`,
+  `reserve_lanes`) in favour of plain FIFO admission plus `--now`.
+- Removed lease reseating, queue heartbeats (`Request::Seat`, `Reply::Beat`,
+  `client/lease.rs`, `daemon/alive.rs`) and automatic standard-error
+  log-file truncation; running jobs keep an open Unix socket connection
+  (EOF ends the job; daemon restart fails open).
+- Removed `Asked::lane`, `Asked::notices`, `Admitted::lane`,
+  `Admitted::end_measured`, and `Environment::{config, state, own_socket}`
+  from the library API.
+- Removed the `overhead` integration test suite and macOS `overhead` CI job,
+  and consolidated the remaining integration tests into `tests/integration.rs`.
+
 ## [0.7.1] - 2026-12-30
 
 ### Changed

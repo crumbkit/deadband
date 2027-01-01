@@ -1,20 +1,18 @@
 //! Reads the machine's 1-minute load average, memory pressure level and swap
 //! use, and the free space of a disk.
 //!
-//! The command and, later, the daemon take any [`Probe`], and tests pass a
-//! fake one. [`System`] reads the machine deadband runs on.
-//! On macOS it calls `getloadavg` and `sysctlbyname` in the `macos` module,
-//! which is the only module with unsafe code, and [`child_usage`] calls
-//! `getrusage` there. [`user_temp_dir`] calls `confstr` there, and the job
-//! module reads an inherited signal disposition through `sigaction` there.
-//! The `sysctl` module parses each sysctl value in safe code that runs on
-//! every platform.
+//! The command and the daemon take any [`Probe`], and tests pass a fake one.
+//! [`System`] reads the machine deadband runs on. On macOS it calls
+//! `getloadavg` and `sysctlbyname` in the `macos` module, which is the only
+//! module with unsafe code. [`user_temp_dir`] calls `confstr` there, and the
+//! job module reads an inherited signal disposition through `sigaction`
+//! there. The `sysctl` module parses each sysctl value in safe code that
+//! runs on every platform.
 
 use std::ffi::CStr;
 use std::fmt;
 use std::io;
 use std::path::Path;
-use std::time::Duration;
 
 use crumbkit::{Code, Failure, Recovery};
 use schemars::JsonSchema;
@@ -23,7 +21,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "macos")]
 #[expect(
     unsafe_code,
-    reason = "crates/deadband/src/probe/macos.rs calls getloadavg, sysctlbyname, libproc, getrusage, confstr, getpeereid and sigaction; rust-standards.toml's unsafe decision states its invariant"
+    reason = "crates/deadband/src/probe/macos.rs calls getloadavg, sysctlbyname, confstr, getpeereid and sigaction"
 )]
 mod macos;
 // The parsing of the sysctl values runs on every platform, so the tests
@@ -62,71 +60,6 @@ pub trait Probe {
     ///
     /// Returns the error of a reading that failed, such as a missing path.
     fn disk(&self, path: &Path) -> io::Result<Disk>;
-
-    /// Reads each process of the tree under `root`, `root` included, with
-    /// its CPU time and disk bytes. A process that exits while the tree is
-    /// read is left out, and a child whose usage this user may not read
-    /// reads as zero. A probe that reads no trees returns
-    /// [`TreeUnreadable::Unsupported`], which flags no job.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TreeUnreadable`] when the tree cannot be read.
-    fn tree(&self, root: u32) -> Result<Vec<ProcessUse>, TreeUnreadable> {
-        let _ = root;
-        Err(TreeUnreadable::Unsupported)
-    }
-}
-
-/// One process of a job's tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProcessUse {
-    /// The process's ID.
-    pub pid: u32,
-    /// The CPU time the process has used.
-    pub cpu: Duration,
-    /// The bytes the process has read from and written to disk.
-    pub disk_bytes: u64,
-}
-
-/// Why a process tree could not be read.
-#[derive(Debug)]
-pub enum TreeUnreadable {
-    /// deadband reads process trees only on macOS.
-    Unsupported,
-    /// A call to read the process table failed.
-    Failed(io::Error),
-}
-
-impl fmt::Display for TreeUnreadable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unsupported => f.write_str("deadband reads process trees only on macOS"),
-            Self::Failed(error) => write!(f, "the process table could not be read: {error}"),
-        }
-    }
-}
-
-/// What the kernel reports of a process's waited-for child processes.
-///
-/// A process that a child did not start, such as a compiler that a cache's
-/// server runs, counts for nothing here, so both figures are lower bounds on
-/// a cold build. `peak_rss_bytes` is the largest single process, and it is
-/// not a sum across processes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChildUsage {
-    /// The user and system CPU time, in milliseconds.
-    pub cpu_ms: u64,
-    /// The peak resident memory of the largest child, in bytes.
-    pub peak_rss_bytes: u64,
-}
-
-/// Returns what the kernel reports of the waited-for children of this
-/// process, or `None` when the call fails or the platform is not macOS.
-#[cfg(target_os = "macos")]
-#[must_use]
-pub fn child_usage() -> Option<ChildUsage> {
-    macos::child_usage()
 }
 
 /// Returns the per-user temporary directory that `getconf
@@ -160,13 +93,6 @@ pub(crate) fn signal_ignored(signal: std::ffi::c_int) -> Option<bool> {
 #[cfg(not(target_os = "macos"))]
 #[must_use]
 pub const fn user_temp_dir() -> Option<std::path::PathBuf> {
-    None
-}
-
-/// Returns `None`, because deadband reads child usage only on macOS.
-#[cfg(not(target_os = "macos"))]
-#[must_use]
-pub const fn child_usage() -> Option<ChildUsage> {
     None
 }
 
@@ -256,11 +182,6 @@ impl Probe for System {
             free_bytes: disk.f_bavail.saturating_mul(disk.f_frsize),
             total_bytes: disk.f_blocks.saturating_mul(disk.f_frsize),
         })
-    }
-
-    #[cfg(target_os = "macos")]
-    fn tree(&self, root: u32) -> Result<Vec<ProcessUse>, TreeUnreadable> {
-        macos::tree(root)
     }
 }
 

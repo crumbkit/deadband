@@ -6,7 +6,7 @@
  deadband-hist    suite  cargo nextest run    │           │     ░▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒✗          │             exit 1 2m
  reading-list     cargo build                 │           │          │     ░████████████████████████████  run 4m
  triage           api-tests  cargo nextest …  │           │          │          ░░░░████████████████████  run 3m
- starmap-fix      lint  cargo clippy        ▲ │           │          │           │       ░██████████████  run 2m
+ starmap-fix      lint  cargo clippy          │           │          │           │       ░██████████████  run 2m
  board-sync       cargo test                  │           │          │           │          │░░░░░░░░░░░  wait 1m
                   tool                        │           │          │           │          │       ░░░░  wait 40s
                                               │           │          │           │          │

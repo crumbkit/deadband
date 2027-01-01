@@ -31,9 +31,6 @@ pub const PARALLELISM: [&str; 5] = [
 /// The variable whose value takes the form `-j<threads>`.
 const MAKEFLAGS: &str = "MAKEFLAGS";
 
-/// The name of the priority file in deadband's configuration directory.
-pub const PRIORITY_FILE: &str = "priority";
-
 /// Every environment variable that [`Environment::read`] reads, in the
 /// order it reads them.
 pub const VARIABLES: &[Variable] = &[
@@ -51,27 +48,9 @@ pub const VARIABLES: &[Variable] = &[
     },
     Variable {
         name: "HOME",
-        purpose: "the home directory, whose disk the daemon reads, and which holds the configuration directory",
+        purpose: "the home directory, whose disk the daemon, `status` and `top` read",
         form: "a directory path",
         absent: "the disk holds no job",
-    },
-    Variable {
-        name: "XDG_CONFIG_HOME",
-        purpose: "the configuration directory, which holds `deadband/priority` and `deadband/config.toml`",
-        form: "a directory path",
-        absent: "deadband uses ~/.config",
-    },
-    Variable {
-        name: "XDG_STATE_HOME",
-        purpose: "the state directory, which holds `deadband/jobs.jsonl`",
-        form: "a directory path",
-        absent: "deadband uses ~/.local/state",
-    },
-    Variable {
-        name: "DEADBAND_SOCKET",
-        purpose: "names a socket of its own, and a daemon started with it records no job history and runs no reclaimer and no on_stuck command",
-        form: "a file path",
-        absent: "the daemon records each finished job",
     },
     Variable {
         name: "CARGO_BUILD_JOBS",
@@ -114,12 +93,6 @@ pub struct Environment {
     pub bypass: bool,
     /// The home directory.
     pub home: Option<PathBuf>,
-    /// deadband's configuration directory.
-    pub config: Option<PathBuf>,
-    /// deadband's state directory, which holds the history file.
-    pub state: Option<PathBuf>,
-    /// `DEADBAND_SOCKET` is set, so a daemon started here records nothing.
-    pub own_socket: bool,
     /// The working directory of `deadband run`.
     pub cwd: Option<PathBuf>,
     /// The parallelism variables that the caller set.
@@ -136,15 +109,6 @@ impl Environment {
         let held = switched_on(HELD);
         let bypass = switched_on(BYPASS);
         let home = set("HOME").map(PathBuf::from);
-        let config = set("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(".config")))
-            .map(|directory| directory.join(crate::NAME));
-        let state = set("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| home.as_ref().map(|home| home.join(".local/state")))
-            .map(|directory| directory.join(crate::NAME));
-        let own_socket = set("DEADBAND_SOCKET").is_some();
         let preset = PARALLELISM
             .into_iter()
             .filter(|name| set(name).is_some())
@@ -153,42 +117,9 @@ impl Environment {
             held,
             bypass,
             home,
-            config,
-            state,
-            own_socket,
             cwd,
             preset,
         }
-    }
-
-    /// Returns the path of the priority file, or `None` when the
-    /// configuration directory is unknown.
-    #[must_use]
-    pub fn priority_file(&self) -> Option<PathBuf> {
-        self.config
-            .as_ref()
-            .map(|config| config.join(PRIORITY_FILE))
-    }
-
-    /// Returns the directory of the history file, or `None` when the state
-    /// directory is unknown or a daemon started here records nothing.
-    #[must_use]
-    pub fn history_directory(&self) -> Option<PathBuf> {
-        if self.own_socket {
-            return None;
-        }
-        self.state.clone()
-    }
-
-    /// Returns the directory of the reclaim config, or `None` when the
-    /// configuration directory is unknown or a daemon started here runs no
-    /// reclaimer and no `on_stuck` command.
-    #[must_use]
-    pub fn reclaim_directory(&self) -> Option<PathBuf> {
-        if self.own_socket {
-            return None;
-        }
-        self.config.clone()
     }
 
     /// Returns the variables that a job with `jobs` threads gets: each

@@ -11,13 +11,10 @@
 # entry-point effects have owning modules, and their reasons name them. The
 # crumbkit_clock crate owns the clock and crates/deadband/src/files.rs owns
 # reading files.
-# crates/deadband/src/lock.rs takes every std::sync lock (BASE-50). The DUR-1 entries have no
-# atomic writer in deadband: crumbkit-durable writes the launchd plist, and
-# crates/deadband/src/history/writer.rs appends to the job history under the
-# DUR-1 exception in rust-standards.toml, which its #[expect] reasons say.
-# The DUR-2 entries have no use in deadband: every lock file, the daemon's
-# socket lock, the service lock, the reclaim lock and the job history's lock,
-# is locked through crumbkit-durable's PathLock, which owns the deadline.
+# crates/deadband/src/lock.rs takes every std::sync lock (BASE-50). The DUR-1
+# entries have no atomic writer in deadband.
+# The DUR-2 entries have no use in deadband: the daemon's socket lock is
+# locked through crumbkit-durable's PathLock, which owns the deadline.
 
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

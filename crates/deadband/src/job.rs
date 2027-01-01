@@ -1,7 +1,5 @@
-//! Starts the job that `deadband run` was given, in [`reclaimer`] the
-//! reclaimers that the daemon's config file names, in [`busiest`] `/bin/ps`,
-//! in [`on_stuck`] the `on_stuck` command, and in [`launchd`] launchctl and
-//! getconf. It is the only module that starts a process (PROC-1).
+//! Starts the job that `deadband run` was given. It is the only module that
+//! starts a process (PROC-1).
 //!
 //! The one operation, [`run`], states the five items of PROC-2:
 //!
@@ -38,16 +36,11 @@ use std::process::ExitStatus;
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2};
 
-pub mod busiest;
 mod command_line;
 mod forward;
 mod ignored;
-pub mod launchd;
-pub mod on_stuck;
-pub mod reclaimer;
 #[cfg(test)]
 mod tests;
-mod wait;
 
 pub use self::command_line::CommandLine;
 

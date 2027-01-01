@@ -1,14 +1,14 @@
 //! The only module that changes the priority of a job. deadband never
 //! signals or ends a job.
 //!
-//! `deadband run` lowers its own priority before it starts a normal-lane
-//! job, and the job inherits it.
+//! `deadband run` lowers its own priority before it starts a job, and the
+//! job inherits it.
 
 use std::io;
 
 use rustix::process::{getpriority_process, setpriority_process};
 
-/// The nice value of a job in the normal lane.
+/// The nice value of a job that `deadband run` starts.
 pub const NORMAL_NICE: i32 = 5;
 
 /// Returns this process's nice value.

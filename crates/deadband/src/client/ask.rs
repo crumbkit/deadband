@@ -1,197 +1,182 @@
-//! Asking the daemon to start a job, and waiting while the daemon holds it
-//! in its queue.
-//!
-//! The `Ask` line and the first answer share one deadline. While the job
-//! waits, a daemon that promised beats in its `Queued` reply must send a
-//! line within [`BEAT_SILENCE`], or the client counts it as hung and starts
-//! the job. A daemon that promised none is waited on with no deadline, as
-//! an older daemon sends no beats.
+//! Asking the daemon to start a job, waiting while the daemon holds it in
+//! its queue, and telling the daemon about a job that starts immediately
+//! (`--now`).
 
-use std::io::BufReader;
+use std::io::ErrorKind;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::ExitStatus;
+use std::time::Duration;
 
 use super::{
-    Admission, BEAT_SILENCE, Deadline, Lease, Notices, PeerUid, REASK_EVERY, REASK_FOR, Unasked,
-    exchange, peer_uid, reply, wrong_reply,
+    ANSWER_WITHIN, Admission, Deadline, PeerUid, Unasked, connect, exchange, peer_uid, reply,
+    wrong_reply,
 };
 use crate::admit::{Hold, Threads};
-use crate::protocol::{Job, Reply, Request};
+use crate::protocol::{Job, Reply, Request, write_line};
 
-/// How long a client waits at each step of an ask.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Waits {
-    /// How long the daemon has to take the `Ask` line and send its first
-    /// answer.
-    pub(super) answer: Duration,
-    /// How long a queued client keeps asking after its connection closes.
-    pub(super) reask: Duration,
-    /// How long a queued client whose daemon promised beats waits for a
-    /// line.
-    pub(super) silence: Duration,
+/// A granted job's open Unix socket connection to the daemon.
+///
+/// The daemon counts the job as running until [`Lease::end`] or
+/// [`Lease::end_status`] sends `Done`, or this value is dropped and shuts
+/// down the connection so an inherited descriptor cannot keep the slot open.
+#[derive(Debug)]
+pub struct Lease {
+    /// The open connection to the daemon.
+    stream: UnixStream,
+    /// The threads the daemon gave the job.
+    threads: Threads,
 }
 
-impl Waits {
-    /// Returns the waits of a client whose first answer must arrive within
-    /// `answer`, with the default re-ask window and beat silence.
-    const fn answering_within(answer: Duration) -> Self {
-        Self {
-            answer,
-            reask: REASK_FOR,
-            silence: BEAT_SILENCE,
-        }
+impl Lease {
+    /// Returns a lease holding `stream` with `threads` threads.
+    pub(super) const fn new(stream: UnixStream, threads: Threads) -> Self {
+        Self { stream, threads }
+    }
+
+    /// Returns the threads the daemon gave the job.
+    #[must_use]
+    pub const fn threads(&self) -> Threads {
+        self.threads
+    }
+
+    /// Tells the daemon that the job ended with `exit_code` and shuts down
+    /// the connection. A daemon that cannot be told sees the connection
+    /// close, which frees the job's place as well.
+    pub fn end(mut self, exit_code: Option<i32>) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code,
+                signal: None,
+            },
+        );
+    }
+
+    /// Tells the daemon how the job ended, the exit code or the signal, and
+    /// shuts down the connection, as [`Lease::end`] does.
+    pub fn end_status(mut self, status: ExitStatus) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code: status.code(),
+                signal: status.signal(),
+            },
+        );
     }
 }
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// The most bytes of the line that [`start`] sends, whose command text is
+/// cut to fit so it stays inside the socket's buffer (8 KiB on macOS).
+const MOST_LINE_BYTES: usize = 6 * 1024;
 
 /// Asks the daemon at `path` to start `job`, and waits until it does.
 ///
 /// The daemon must take the `Ask` line and send its first answer within
 /// `answer_within`. When the job waits, `queued` receives how many jobs
-/// start before it and why the first of them waits. The client then waits
-/// for the grant while the daemon keeps the connection open and, when it
-/// promised beats, sends a line at least once per [`BEAT_SILENCE`].
+/// start before it and why the first of them waits. If the daemon closes
+/// the connection before granting the job, this returns
+/// [`Admission::Open`] with [`Unasked::Closed`] so the job starts at once.
 pub fn ask(
     path: &Path,
     job: &Job,
     answer_within: Duration,
     queued: impl FnOnce(usize, Option<Hold>),
 ) -> Admission {
-    ask_noticed(path, job, answer_within, queued, None)
-}
-
-/// Asks as [`ask`] does, and passes each line about the job's activity to
-/// `notices` while the job runs.
-pub fn ask_noticed(
-    path: &Path,
-    job: &Job,
-    answer_within: Duration,
-    queued: impl FnOnce(usize, Option<Hold>),
-    notices: Option<&Notices>,
-) -> Admission {
-    let waits = Waits::answering_within(answer_within);
-    ask_waiting(path, job, waits, queued, notices, peer_uid)
-}
-
-/// Asks as [`ask`] does, with `waits`.
-#[cfg(test)]
-pub(super) fn ask_reasking(
-    path: &Path,
-    job: &Job,
-    waits: Waits,
-    queued: impl FnOnce(usize, Option<Hold>),
-    notices: Option<&Notices>,
-) -> Admission {
-    ask_waiting(path, job, waits, queued, notices, peer_uid)
+    ask_checked(path, job, answer_within, queued, peer_uid)
 }
 
 /// Asks as [`ask`] does, and reads the owner of the daemon with `peer`.
-#[cfg(test)]
 pub(super) fn ask_checked(
     path: &Path,
     job: &Job,
     answer_within: Duration,
     queued: impl FnOnce(usize, Option<Hold>),
-    notices: Option<&Notices>,
     peer: PeerUid,
 ) -> Admission {
-    let waits = Waits::answering_within(answer_within);
-    ask_waiting(path, job, waits, queued, notices, peer)
-}
-
-/// Asks as [`ask`] does with `waits`, reads the owner of the daemon with
-/// `peer`, and keeps asking for `waits.reask` after a queued job loses its
-/// connection.
-fn ask_waiting(
-    path: &Path,
-    job: &Job,
-    waits: Waits,
-    queued: impl FnOnce(usize, Option<Hold>),
-    notices: Option<&Notices>,
-    peer: PeerUid,
-) -> Admission {
-    let mut queued = Some(queued);
-    // When the connection of a queued job closed. A daemon that queues the
-    // job again and then sends a beat clears it, so each loss of a daemon
-    // that served the job opens a window of its own. A daemon that queues
-    // the job and closes before it beats leaves the earlier loss in place.
-    let mut lost: Option<Instant> = None;
-    loop {
-        match try_ask(path, job, waits, &mut queued, &mut lost, notices, peer) {
-            Ok(lease) => return Admission::Granted(lease),
-            Err(unasked) if lost.is_none() => return Admission::Open(unasked),
-            Err(_) => {}
-        }
-        // No daemon kept the job in time, so it starts, and the line says
-        // the connection that queued it closed.
-        if lost.is_some_and(|at| at.elapsed() >= waits.reask) {
-            return Admission::Open(Unasked::Closed);
-        }
-        pause();
+    match try_ask(path, job, answer_within, queued, peer) {
+        Ok(lease) => Admission::Granted(lease),
+        Err(unasked) => Admission::Open(unasked),
     }
 }
 
-/// Waits [`REASK_EVERY`] before the next try to reach a daemon.
-fn pause() {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the pause between tries to reach a daemon, which has no event to wait on; REASK_EVERY names it"
-    )]
-    thread::sleep(REASK_EVERY);
-}
-
-/// Asks once as [`ask`] does, and returns the lease or why there is none.
-/// `queued` is taken the first time the daemon queues the job. When the
-/// connection closes after the daemon queued the job, `lost` gets that
-/// moment unless it holds an earlier one.
+/// Asks once and returns the lease or why there is none.
 fn try_ask(
     path: &Path,
     job: &Job,
-    waits: Waits,
-    queued: &mut Option<impl FnOnce(usize, Option<Hold>)>,
-    lost: &mut Option<Instant>,
-    notices: Option<&Notices>,
+    answer_within: Duration,
+    queued: impl FnOnce(usize, Option<Hold>),
     peer: PeerUid,
 ) -> Result<Lease, Unasked> {
-    let (mut reader, first) = exchange(path, &Request::Ask(job.clone()), waits.answer, peer)?;
+    let (mut reader, first) = exchange(path, &Request::Ask(job.clone()), answer_within, peer)?;
     let threads = match first {
         Reply::Granted { threads } => threads,
-        Reply::Queued { ahead, held, beats } => {
-            if let Some(queued) = queued.take() {
-                queued(ahead, held);
-            }
-            let silence = beats.then_some(waits.silence);
-            match wait_for_grant(&mut reader, silence, lost) {
-                Err(Unasked::Closed) => {
-                    lost.get_or_insert_with(std::time::Instant::now);
-                    return Err(Unasked::Closed);
-                }
-                waited => waited?,
+        Reply::Queued { ahead, held } => {
+            queued(ahead, held);
+            reader.get_mut().at = None;
+            match reply(&mut reader, Duration::ZERO)? {
+                Reply::Granted { threads } => threads,
+                _ => return Err(wrong_reply()),
             }
         }
         _ => return Err(wrong_reply()),
     };
     let stream = reader.into_inner().stream;
-    Ok(Lease::watched(stream, threads, path, job, notices))
+    Ok(Lease::new(stream, threads))
 }
 
-/// Reads the lines of a daemon that queued the job until one grants it, and
-/// returns the grant's threads. With a `silence`, each line must arrive
-/// within it, and a beat clears `lost`. Without one, the reads wait for as
-/// long as the connection stays open.
-fn wait_for_grant(
-    reader: &mut BufReader<Deadline>,
-    silence: Option<Duration>,
-    lost: &mut Option<Instant>,
-) -> Result<Threads, Unasked> {
-    loop {
-        reader.get_mut().at = silence.map(|silence| std::time::Instant::now() + silence);
-        match reply(reader, silence.unwrap_or_default()) {
-            Ok(Reply::Granted { threads }) => return Ok(threads),
-            Ok(Reply::Beat) => *lost = None,
-            Ok(_) => return Err(wrong_reply()),
-            Err(Unasked::Silent { waited }) => return Err(Unasked::Hung { waited }),
-            Err(unasked) => return Err(unasked),
+/// Tells the daemon at `path` that `job` starts now with `threads` threads
+/// (`deadband run --now`), and returns the lease that counts it as running
+/// until it ends.
+///
+/// # Errors
+///
+/// Returns why the daemon could not be told. No daemon counts the job then.
+pub(crate) fn start(path: &Path, job: Job, threads: Threads) -> Result<Lease, Unasked> {
+    let job = fitting(job, threads);
+    let stream = connect(path)?;
+    let at = Some(std::time::Instant::now() + ANSWER_WITHIN);
+    let mut deadline = Deadline { stream, at };
+    let request = Request::Now { job, threads };
+    write_line(&mut deadline, &request).map_err(|error| match error.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => Unasked::Silent {
+            waited: ANSWER_WITHIN,
+        },
+        _ => Unasked::Closed,
+    })?;
+    Ok(Lease::new(deadline.stream, threads))
+}
+
+/// Returns `job` with its command text cut so that its `Request::Now` line
+/// has at most [`MOST_LINE_BYTES`] bytes.
+fn fitting(mut job: Job, threads: Threads) -> Job {
+    let command = std::mem::take(&mut job.command);
+    let base = Request::Now {
+        job: job.clone(),
+        threads,
+    };
+    let mut room = MOST_LINE_BYTES.saturating_sub(line_bytes(&base) + 1);
+    for character in command.chars() {
+        // The text of one character has 2 quotation marks around it.
+        let takes = line_bytes(&character).saturating_sub(2);
+        if takes > room {
+            break;
         }
+        room -= takes;
+        job.command.push(character);
     }
+    job
+}
+
+/// Returns how many bytes `value` takes as JSON.
+fn line_bytes<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
 }

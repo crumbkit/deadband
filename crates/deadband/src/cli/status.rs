@@ -10,12 +10,10 @@ use crumbkit::{Document, Prose};
 use schemars::JsonSchema;
 use serde::{Serialize, Serializer};
 
-use super::service::{DaemonState, LOG};
-use crate::admit::{GIB, JobId, Lane};
+use crate::admit::{GIB, JobId};
 use crate::name::name;
 use crate::probe::{Disk, Sample};
-use crate::protocol::{Job, Jobs, Label, Short, StuckJob};
-use crate::stuck::quiet_text;
+use crate::protocol::{Job, Jobs, Label, Short};
 
 /// A job as `deadband status` shows it, which leaves out its command line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -27,23 +25,17 @@ pub struct ShownJob {
     /// an older daemon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Label>,
-    /// The job's short command, at most three plain words such as `cargo
-    /// nextest run`, or absent from an older daemon. It is empty when the
-    /// rule kept no word of the command line.
+    /// The job's short command, or absent from an older daemon. It is empty
+    /// when the rule kept no word of the command line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short: Option<Short>,
     /// The process ID of the `deadband run` that asked for the job.
     pub pid: u32,
     /// The job's number in the daemon's queue, or absent from an older
-    /// daemon. A stuck row with the same number belongs to this job.
+    /// daemon.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<u64>")]
     pub id: Option<JobId>,
-    /// The lane the job waits in.
-    pub lane: Lane,
-    /// Whether the daemon watches this job's process tree.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub watched: bool,
     /// The working directory of the job, or absent from an older client.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
@@ -63,23 +55,12 @@ impl From<Job> for ShownJob {
             short: job.short,
             pid: job.pid,
             id: job.id,
-            lane: job.lane,
-            watched: job.watched,
             cwd: job.cwd,
         }
     }
 }
 
 impl ShownJob {
-    /// Reports whether `stuck` is this job's stuck row: the numbers match,
-    /// or, from an older daemon that sends no number, the process IDs do.
-    fn is(&self, stuck: &StuckJob) -> bool {
-        match (self.id, stuck.id) {
-            (Some(id), Some(stuck)) => id == stuck,
-            _ => self.pid == stuck.pid,
-        }
-    }
-
     /// Returns the job's name: its workspace and its label, joined.
     fn name(&self) -> String {
         name(self.workspace.as_ref(), &self.label, self.short.as_ref())
@@ -127,12 +108,6 @@ pub struct Status {
     /// The daemon's running and waiting jobs, or `null` when no daemon
     /// answers.
     pub daemon: Option<Jobs<ShownJob>>,
-    /// Whether the daemon runs, or why it does not: its launchd agent is
-    /// not installed, not loaded, loaded but silent, or launchd could not be
-    /// asked. It is absent when no daemon answers and deadband cannot say
-    /// why, such as on a platform without launchd.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub daemon_state: Option<DaemonState>,
 }
 
 /// Writes the disk of a status as its object, or `null` when it could not
@@ -166,24 +141,7 @@ impl fmt::Display for Status {
             sample.swap_total_bytes / MEBIBYTE
         )?;
         let Some(jobs) = &self.daemon else {
-            return f.write_str(match self.daemon_state {
-                Some(DaemonState::NotInstalled) => {
-                    "daemon: not installed; run deadband service install"
-                }
-                Some(DaemonState::NotLoaded) => {
-                    "daemon: installed but not loaded; run deadband service install"
-                }
-                Some(DaemonState::LoadedSilent) => {
-                    return write!(
-                        f,
-                        "daemon: loaded but not answering; see ~/{LOG}, or run deadband service install --restart"
-                    );
-                }
-                Some(DaemonState::LaunchdUnasked) => {
-                    "daemon: not running, and launchd could not be asked whether it loaded the agent"
-                }
-                Some(DaemonState::Running) | None => "daemon: not running",
-            });
+            return f.write_str("daemon: not running");
         };
         write!(
             f,
@@ -192,41 +150,19 @@ impl fmt::Display for Status {
             jobs.waiting.len(),
             jobs.max_jobs
         )?;
-        for stuck in &jobs.stuck {
-            let shown = jobs.running.iter().find(|job| job.is(stuck));
-            write!(
-                f,
-                "\nstuck: {} (pid {}): no CPU, new process or disk use for {}",
-                shown.map_or_else(|| stuck.label.as_str().to_owned(), ShownJob::name),
-                stuck.pid,
-                quiet_text(stuck.quiet)
-            )?;
-        }
-        if let (false, Some(busiest)) = (jobs.stuck.is_empty(), &jobs.busiest) {
-            write!(f, "\n{busiest}")?;
-        }
-        if jobs.unreadable {
-            f.write_str(
-                "\ndeadband could not read the jobs' processes, so it cannot say whether any job is stuck",
-            )?;
-        }
         if let (Some(job), Some(hold)) = (jobs.waiting.first(), &jobs.held) {
             write!(f, "\n{} waits because: {hold}", job.name())?;
         }
-        let is_stuck = |job: &&ShownJob| jobs.stuck.iter().any(|stuck| job.is(stuck));
-        let (stuck, others): (Vec<_>, Vec<_>) = jobs.running.iter().partition(is_stuck);
-        let running = stuck.into_iter().chain(others).map(|job| ("running", job));
-        for (state, job) in running.chain(jobs.waiting.iter().map(|job| ("waiting", job))) {
+        for (state, job) in jobs
+            .running
+            .iter()
+            .map(|job| ("running", job))
+            .chain(jobs.waiting.iter().map(|job| ("waiting", job)))
+        {
             write!(f, "\n{state}: {} (pid {})", job.name(), job.pid)?;
             if let Some(command) = job.command() {
                 write!(f, ": {command}")?;
             }
-        }
-        if let Some(reclaimed) = &jobs.reclaim {
-            write!(f, "\n{reclaimed}")?;
-        }
-        if let Some(reclaiming) = &jobs.reclaiming {
-            write!(f, "\n{reclaiming}")?;
         }
         Ok(())
     }
