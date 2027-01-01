@@ -231,6 +231,7 @@ fn disk_hold() -> Hold {
     Hold::Disk {
         free_bytes: 26 * GIB,
         total_bytes: 926 * GIB,
+        cap: None,
     }
 }
 
@@ -298,6 +299,7 @@ fn model_of(history: &History, up: u64, jobs: Vec<JobRecord>) -> (Model, Instant
         Some(Hold::Disk {
             free_bytes,
             total_bytes,
+            ..
         }) => Disk {
             free_bytes,
             total_bytes,

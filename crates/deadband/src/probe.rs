@@ -6,18 +6,32 @@
 //! `getloadavg` and `sysctlbyname` in the `macos` module, which is the only
 //! module with unsafe code. [`user_temp_dir`] calls `confstr` there, and the
 //! job module reads an inherited signal disposition through `sigaction`
-//! there. The `sysctl` module parses each sysctl value in safe code that
-//! runs on every platform.
+//! there. On Linux it reads `/proc/loadavg`, `/proc/meminfo` and
+//! `/proc/pressure/memory` in the safe `linux` module. Both the `sysctl` and
+//! `linux` parsers run on every platform so the unit tests check them
+//! everywhere.
 
 use std::ffi::CStr;
 use std::fmt;
 use std::io;
 use std::path::Path;
 
+#[cfg(feature = "cli")]
 use crumbkit::{Code, Failure, Recovery};
+#[cfg(feature = "cli")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+// The parsing of Linux procfs files runs on every platform, so the tests
+// check it everywhere, but only the Linux reader calls it.
+#[cfg_attr(
+    all(not(target_os = "linux"), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Linux reader of the probe reads procfs files"
+    )
+)]
+mod linux;
 #[cfg(target_os = "macos")]
 #[expect(
     unsafe_code,
@@ -39,10 +53,12 @@ mod tests;
 
 /// The code of a failure to read the machine on a platform that deadband
 /// reads.
+#[cfg(feature = "cli")]
 pub const MACHINE_UNREADABLE: Code = Code::from_spelling("deadband::machine::unreadable");
 
 /// The code of a failure to read the machine on a platform that deadband
 /// does not read yet.
+#[cfg(feature = "cli")]
 pub const MACHINE_UNSUPPORTED: Code = Code::from_spelling("deadband::machine::unsupported");
 
 /// Something that takes one sample of the machine.
@@ -83,7 +99,7 @@ pub(crate) fn peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<u3
 
 /// Returns whether this process has `signal` set to ignored, which
 /// `sigaction` reads without changing it, or `None` when the query fails.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "cli"))]
 pub(crate) fn signal_ignored(signal: std::ffi::c_int) -> Option<bool> {
     macos::signal_ignored(signal)
 }
@@ -97,7 +113,8 @@ pub const fn user_temp_dir() -> Option<std::path::PathBuf> {
 }
 
 /// The space of one disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 pub struct Disk {
     /// The bytes that a user without special privileges may still write.
     pub free_bytes: u64,
@@ -118,7 +135,8 @@ impl Disk {
 }
 
 /// One sample of the machine.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 pub struct Sample {
     /// The 1-minute load average.
     pub load_1m: f64,
@@ -131,7 +149,8 @@ pub struct Sample {
 }
 
 /// The kernel's memory pressure level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Pressure {
     /// Memory is plentiful.
@@ -160,8 +179,8 @@ impl fmt::Display for Pressure {
     }
 }
 
-/// The probe of the machine deadband runs on. It reads macOS, and on any
-/// other platform every sample fails with [`Unreadable::Unsupported`].
+/// The probe of the machine deadband runs on. It reads macOS and Linux, and
+/// on any other platform every sample fails with [`Unreadable::Unsupported`].
 #[derive(Debug, Clone, Copy)]
 pub struct System;
 
@@ -171,7 +190,12 @@ impl Probe for System {
         macos::sample()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    fn sample(&self) -> Result<Sample, Unreadable> {
+        linux::sample()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn sample(&self) -> Result<Sample, Unreadable> {
         Err(Unreadable::Unsupported)
     }
@@ -186,22 +210,32 @@ impl Probe for System {
 }
 
 /// A reading of the machine that failed.
-#[derive(Debug, Failure)]
+#[derive(Debug)]
+#[cfg_attr(feature = "cli", derive(Failure))]
 pub enum Unreadable {
     /// deadband does not read the machine on this platform yet.
-    #[failure(
-        code = MACHINE_UNSUPPORTED,
-        no_next_step = "deadband has no probe for this platform yet"
+    #[cfg_attr(
+        feature = "cli",
+        failure(
+            code = MACHINE_UNSUPPORTED,
+            no_next_step = "deadband has no probe for this platform yet"
+        )
     )]
     Unsupported,
     /// `getloadavg` returned no 1-minute load average.
-    #[failure(code = MACHINE_UNREADABLE, recovery = Recovery::Retry)]
+    #[cfg_attr(
+        feature = "cli",
+        failure(code = MACHINE_UNREADABLE, recovery = Recovery::Retry)
+    )]
     Load,
     /// A `sysctlbyname` call failed.
-    #[failure(
-        code = MACHINE_UNREADABLE,
-        recovery = Recovery::Retry,
-        field(sysctl = name.to_string_lossy())
+    #[cfg_attr(
+        feature = "cli",
+        failure(
+            code = MACHINE_UNREADABLE,
+            recovery = Recovery::Retry,
+            field(sysctl = name.to_string_lossy())
+        )
     )]
     Sysctl {
         /// The sysctl's name.
@@ -210,10 +244,13 @@ pub enum Unreadable {
         error: io::Error,
     },
     /// A sysctl value had a form the probe does not know.
-    #[failure(
-        code = MACHINE_UNREADABLE,
-        no_next_step = "this macOS gives the value in a form deadband does not know, so a retry reads the same form",
-        field(sysctl = name.to_string_lossy())
+    #[cfg_attr(
+        feature = "cli",
+        failure(
+            code = MACHINE_UNREADABLE,
+            no_next_step = "this macOS gives the value in a form deadband does not know, so a retry reads the same form",
+            field(sysctl = name.to_string_lossy())
+        )
     )]
     Value {
         /// The sysctl's name.
@@ -221,12 +258,42 @@ pub enum Unreadable {
         /// What was wrong with the value.
         problem: String,
     },
+    /// Reading a Linux procfs file failed.
+    #[cfg_attr(
+        feature = "cli",
+        failure(
+            code = MACHINE_UNREADABLE,
+            recovery = Recovery::Retry,
+            field(path = *path)
+        )
+    )]
+    Proc {
+        /// The procfs file's path.
+        path: &'static str,
+        /// The error of the read.
+        error: io::Error,
+    },
+    /// A Linux procfs file had a form the probe does not know.
+    #[cfg_attr(
+        feature = "cli",
+        failure(
+            code = MACHINE_UNREADABLE,
+            no_next_step = "this kernel gives the file in a form deadband does not know, so a retry reads the same form",
+            field(path = *path)
+        )
+    )]
+    ProcValue {
+        /// The procfs file's path.
+        path: &'static str,
+        /// What was wrong with the file.
+        problem: String,
+    },
 }
 
 impl fmt::Display for Unreadable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported => f.write_str("deadband reads the machine only on macOS"),
+            Self::Unsupported => f.write_str("deadband reads the machine only on macOS and Linux"),
             Self::Load => f.write_str("deadband could not read the 1-minute load average"),
             Self::Sysctl { name, error } => write!(
                 f,
@@ -238,6 +305,12 @@ impl fmt::Display for Unreadable {
                 "deadband could not read the sysctl {}: {problem}",
                 name.to_string_lossy()
             ),
+            Self::Proc { path, error } => {
+                write!(f, "deadband could not read {path}: {error}")
+            }
+            Self::ProcValue { path, problem } => {
+                write!(f, "deadband could not parse {path}: {problem}")
+            }
         }
     }
 }

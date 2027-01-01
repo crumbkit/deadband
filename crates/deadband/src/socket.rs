@@ -7,6 +7,7 @@
 //! so this module reads no variable itself (BASE-6).
 
 use std::ffi::OsString;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use rustix::process::getuid;
@@ -159,4 +160,40 @@ pub(crate) fn owned_directory_for(
 ) -> Option<PathBuf> {
     let directory = fallback_directory(read, uid)?;
     (socket == directory.join(FILE)).then_some(directory)
+}
+
+/// Returns the path of the lock file next to the socket at `path`.
+#[must_use]
+pub fn lock_path(path: &Path) -> PathBuf {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    PathBuf::from(lock)
+}
+
+/// Why a directory that deadband owns or reads for its socket is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryFault {
+    /// What is at the path is not a directory. A symlink counts, because it
+    /// could lead anywhere.
+    NotDirectory,
+    /// Another user owns the directory.
+    Owner {
+        /// The uid of the owner.
+        owner: u32,
+    },
+    /// Other users can enter or change the directory.
+    Mode {
+        /// The directory's permission bits.
+        mode: u32,
+    },
+}
+
+impl fmt::Display for DirectoryFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotDirectory => f.write_str("is not a directory"),
+            Self::Owner { owner } => write!(f, "belongs to uid {owner}"),
+            Self::Mode { mode } => write!(f, "has mode {mode:04o}, which lets others use it"),
+        }
+    }
 }

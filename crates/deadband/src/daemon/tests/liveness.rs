@@ -3,14 +3,15 @@
 //! system refuses a thread, and admitting waiting jobs when the sampler
 //! stalls and its last reading goes stale.
 
-use std::io;
+use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use super::super::{Log, Settings, bind, serve};
 use super::{CORES, Client, Dial, REPLY_WITHIN, SAMPLE_EVERY, granted, jobs, start};
@@ -55,6 +56,16 @@ fn serving_refusing(
     probe: impl Probe + Clone + Send + 'static,
     refused: Option<&'static str>,
 ) -> Receiver<io::Error> {
+    serving_logged(path, probe, refused, Arc::new(Mutex::new(Vec::new())))
+}
+
+/// Starts a daemon on `path` writing its log to `log`.
+fn serving_logged(
+    path: &Path,
+    probe: impl Probe + Clone + Send + 'static,
+    refused: Option<&'static str>,
+    log: Log,
+) -> Receiver<io::Error> {
     let bound = bind(path).expect("the test socket binds");
     let settings = Settings {
         sample_every: SAMPLE_EVERY,
@@ -64,7 +75,6 @@ fn serving_refusing(
             None,
         )
     };
-    let log: Log = Arc::new(Mutex::new(Vec::new()));
     let (ended_tx, ends) = mpsc::channel();
     thread::spawn(move || {
         if let Some(name) = refused {
@@ -230,4 +240,72 @@ fn a_job_starts_when_the_sampler_stalls_and_its_last_reading_holds_the_job() {
     );
     let _stalled = dial.stall();
     assert_eq!(first.reply(), granted(2));
+}
+
+#[derive(Default)]
+struct GateState {
+    closed: bool,
+    waiting: usize,
+}
+
+/// A gate that holds every write to a [`Gated`] log while it is closed.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<GateState>, Condvar)>);
+
+impl Gate {
+    fn set(&self, closed: bool) {
+        let (state, changed) = &*self.0;
+        state.lock().expect("gate lock").closed = closed;
+        changed.notify_all();
+    }
+
+    fn holds_a_write(&self, within: Duration) -> bool {
+        let (state, changed) = &*self.0;
+        let state = state.lock().expect("gate lock");
+        let (state, _) = changed
+            .wait_timeout_while(state, within, |state| state.waiting == 0)
+            .expect("gate condvar");
+        state.waiting > 0
+    }
+}
+
+/// A log whose writes wait while its [`Gate`] is closed.
+struct Gated(Gate);
+
+impl Write for Gated {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let (state, changed) = &*self.0.0;
+        let mut state = state.lock().expect("gate lock");
+        state.waiting += 1;
+        changed.notify_all();
+        while state.closed {
+            state = changed.wait(state).expect("gate condvar");
+        }
+        state.waiting -= 1;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn status_and_grants_complete_while_stale_log_is_blocked() {
+    let dial = Dial::new(Pressure::Normal);
+    let gate = Gate::default();
+    let path = socket_path();
+    let log: Log = Arc::new(Mutex::new(Gated(gate.clone())));
+    let _ends = serving_logged(&path, dial.clone(), None, log);
+    let _ = jobs(&path);
+    gate.set(true);
+    let stalled = dial.stall();
+    assert!(
+        gate.holds_a_write(REPLY_WITHIN),
+        "the watchdog writes that the reading is stale"
+    );
+    assert!(jobs(&path).waiting.is_empty());
+    assert_eq!(Client::ask(&path, "a").reply(), granted(2));
+    gate.set(false);
+    drop(stalled);
 }

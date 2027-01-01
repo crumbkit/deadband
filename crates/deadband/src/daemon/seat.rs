@@ -34,11 +34,15 @@ pub(super) fn connection(shared: &Shared, stream: UnixStream) {
     };
     let mut reader = BufReader::new(clone);
     match read_line::<Request>(&mut reader) {
-        Ok(Some(Request::Ask(job))) => {
+        Ok(Some(Request::Ask(request))) => {
             // A granted job may run for hours, so its connection waits for
             // the end without a deadline.
             if stream.set_read_timeout(None).is_ok() {
-                ask(shared, stream, &mut reader, job);
+                if request.try_only {
+                    try_ask(shared, stream, &mut reader, request.job);
+                } else {
+                    ask(shared, stream, &mut reader, request.job);
+                }
             }
         }
         Ok(Some(Request::Now { job, threads })) => {
@@ -110,6 +114,46 @@ pub(super) fn ask(
     };
     deliver(shared, replies);
     finish(shared, reader, id);
+}
+
+/// Tries to start `job` immediately without queueing it. Grants and tracks
+/// the job when headroom allows; otherwise replies with [`Reply::Busy`] and
+/// closes the connection without adding `job` to the queue.
+fn try_ask(shared: &Shared, stream: UnixStream, reader: &mut BufReader<UnixStream>, mut job: Job) {
+    let stream = Arc::new(stream);
+    arrive(&mut job);
+    let now = std::time::Instant::now();
+    let (granted_id, replies) = {
+        let Ok(mut state) = lock(shared) else {
+            return;
+        };
+        let mut replies = state.grant();
+        let limits = state.limits();
+        let reading = state.fresh_reading(now).copied();
+        match state.queue.try_start(
+            Waiter {
+                job,
+                stream: Arc::clone(&stream),
+                queued: now,
+            },
+            reading.as_ref(),
+            &limits,
+            now,
+        ) {
+            Ok((id, threads)) => {
+                replies.grant(id, stream, Reply::Granted { threads });
+                (Some(id), replies)
+            }
+            Err(held) => {
+                replies.tell(stream, Reply::Busy { held });
+                (None, replies)
+            }
+        }
+    };
+    deliver(shared, replies);
+    if let Some(id) = granted_id {
+        finish(shared, reader, id);
+    }
 }
 
 /// Counts `job` as running immediately on the connection `stream` (used by

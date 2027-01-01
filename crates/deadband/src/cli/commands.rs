@@ -108,6 +108,18 @@ pub(super) fn run<O: Write, W: Write, P>(
     let mut notify = |line: &str| note(&machine.log, format_args!("{line}"));
     let admitted = if args.now {
         admission::start_now(&asked, &mut notify)
+    } else if args.try_only {
+        match admission::admit_try(&asked, &mut notify) {
+            Ok(admitted) => admitted,
+            Err(held) => {
+                let why = held.map_or_else(
+                    || "there is no headroom right now".to_owned(),
+                    |hold| format!("{hold}"),
+                );
+                notify(&format!("the job cannot start now because {why}"));
+                return super::EXIT_BUSY;
+            }
+        }
     } else {
         admission::admit_saying(&asked, SKIP, &mut notify)
     };

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{FIRST_LINE_WITHIN, SAMPLE_EVERY};
+pub use crate::admit::default_max_jobs;
 
 /// How the daemon admits jobs.
 #[derive(Debug, Clone)]
@@ -40,13 +41,4 @@ impl Settings {
             first_line_within: FIRST_LINE_WITHIN,
         }
     }
-}
-
-/// Returns the default maximum number of jobs: a quarter of the logical
-/// cores that `cores` gives, rounded up, and at least 1. With 14 cores it
-/// is 4 jobs of 3 threads each.
-#[must_use]
-pub fn default_max_jobs(cores: Option<NonZeroUsize>) -> NonZeroUsize {
-    let quarter = cores.map_or(1, |cores| cores.get().div_ceil(4));
-    NonZeroUsize::new(quarter).unwrap_or(NonZeroUsize::MIN)
 }

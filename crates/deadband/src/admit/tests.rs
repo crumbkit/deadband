@@ -5,7 +5,9 @@
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-use super::{GIB, Hold, JobId, Limits, Queue, RECENT, Reading, Running, Threads, admits};
+use super::{
+    GIB, Hold, JobId, Limits, Queue, RECENT, Reading, Running, Threads, admits, disk_slot_cap,
+};
 use crate::probe::{Disk, Pressure};
 
 /// Returns `n` as a positive number.
@@ -184,7 +186,8 @@ fn a_job_waits_while_free_disk_is_under_20_gib() {
         admits(Some(&low), &running(1, 0), &limits(4, 16)),
         Err(Hold::Disk {
             free_bytes: 19 * GIB,
-            total_bytes: 1000 * GIB
+            total_bytes: 1000 * GIB,
+            cap: None,
         })
     );
 }
@@ -196,7 +199,7 @@ fn a_job_starts_while_free_disk_is_20_gib_and_over_3_percent() {
         ..calm()
     };
     assert_eq!(
-        admits(Some(&enough), &running(1, 0), &limits(4, 16)),
+        admits(Some(&enough), &running(0, 0), &limits(4, 16)),
         Ok(())
     );
 }
@@ -209,7 +212,7 @@ fn a_job_waits_while_free_disk_is_under_3_percent() {
     };
     assert!(matches!(
         admits(Some(&low), &running(1, 0), &limits(4, 16)),
-        Err(Hold::Disk { .. })
+        Err(Hold::Disk { cap: None, .. })
     ));
 }
 
@@ -220,8 +223,105 @@ fn a_job_starts_while_free_disk_is_3_percent() {
         ..calm()
     };
     assert_eq!(
-        admits(Some(&enough), &running(1, 0), &limits(4, 16)),
+        admits(Some(&enough), &running(0, 0), &limits(4, 16)),
         Ok(())
+    );
+}
+
+#[test]
+fn graduated_disk_headroom_caps_slots_across_each_tier_on_large_disks() {
+    assert_eq!(disk_slot_cap(&disk(19, 500)), Some(0));
+    assert_eq!(disk_slot_cap(&disk(20, 500)), Some(1));
+    assert_eq!(disk_slot_cap(&disk(34, 500)), Some(1));
+    assert_eq!(disk_slot_cap(&disk(35, 500)), Some(2));
+    assert_eq!(disk_slot_cap(&disk(49, 500)), Some(2));
+    assert_eq!(disk_slot_cap(&disk(50, 500)), Some(3));
+    assert_eq!(disk_slot_cap(&disk(64, 500)), Some(3));
+    assert_eq!(disk_slot_cap(&disk(65, 500)), None);
+
+    // Tier 1 (< 35 GiB): 1 slot allowed, 2nd held with cap Some(1).
+    let tier1 = Reading {
+        disk: Some(disk(34, 500)),
+        ..calm()
+    };
+    assert_eq!(admits(Some(&tier1), &running(0, 0), &limits(4, 16)), Ok(()));
+    assert_eq!(
+        admits(Some(&tier1), &running(1, 0), &limits(4, 16)),
+        Err(Hold::Disk {
+            free_bytes: 34 * GIB,
+            total_bytes: 500 * GIB,
+            cap: Some(1),
+        })
+    );
+
+    // Tier 2 (35..50 GiB): 2 slots allowed, 3rd held with cap Some(2).
+    let tier2 = Reading {
+        disk: Some(disk(35, 500)),
+        ..calm()
+    };
+    assert_eq!(admits(Some(&tier2), &running(1, 0), &limits(4, 16)), Ok(()));
+    assert_eq!(
+        admits(Some(&tier2), &running(2, 0), &limits(4, 16)),
+        Err(Hold::Disk {
+            free_bytes: 35 * GIB,
+            total_bytes: 500 * GIB,
+            cap: Some(2),
+        })
+    );
+
+    // Tier 3 (50..65 GiB): 3 slots allowed, 4th held with cap Some(3).
+    let tier3 = Reading {
+        disk: Some(disk(50, 500)),
+        ..calm()
+    };
+    assert_eq!(admits(Some(&tier3), &running(2, 0), &limits(4, 16)), Ok(()));
+    assert_eq!(
+        admits(Some(&tier3), &running(3, 0), &limits(4, 16)),
+        Err(Hold::Disk {
+            free_bytes: 50 * GIB,
+            total_bytes: 500 * GIB,
+            cap: Some(3),
+        })
+    );
+
+    // Above 65 GiB: full max_jobs allowed.
+    let plenty = Reading {
+        disk: Some(disk(65, 500)),
+        ..calm()
+    };
+    assert_eq!(
+        admits(Some(&plenty), &running(3, 0), &limits(4, 16)),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_small_disk_under_200_gib_skips_graduated_caps_while_keeping_the_critical_floor() {
+    // 40 GiB CI runner with 20 GiB free is not throttled by graduated tiers.
+    assert_eq!(disk_slot_cap(&disk(20, 40)), None);
+    assert_eq!(disk_slot_cap(&disk(20, 199)), None);
+    assert_eq!(disk_slot_cap(&disk(20, 200)), Some(1));
+    let ci_disk = Reading {
+        disk: Some(disk(20, 40)),
+        ..calm()
+    };
+    assert_eq!(
+        admits(Some(&ci_disk), &running(3, 0), &limits(4, 16)),
+        Ok(())
+    );
+
+    // The critical floor still holds on a small disk.
+    let ci_critical = Reading {
+        disk: Some(disk(19, 40)),
+        ..calm()
+    };
+    assert_eq!(
+        admits(Some(&ci_critical), &running(0, 0), &limits(4, 16)),
+        Err(Hold::Disk {
+            free_bytes: 19 * GIB,
+            total_bytes: 40 * GIB,
+            cap: None,
+        })
     );
 }
 
@@ -421,10 +521,20 @@ fn each_hold_says_why_in_one_line() {
     assert_eq!(
         Hold::Disk {
             free_bytes: 12 * GIB,
-            total_bytes: 1000 * GIB
+            total_bytes: 1000 * GIB,
+            cap: None,
         }
         .to_string(),
         "free disk is 12 GiB, 1% of the disk, under 20 GiB or 3%"
+    );
+    assert_eq!(
+        Hold::Disk {
+            free_bytes: 40 * GIB,
+            total_bytes: 500 * GIB,
+            cap: Some(2),
+        }
+        .to_string(),
+        "free disk is 40 GiB, 8% of the disk, capping concurrent jobs at 2"
     );
 }
 
@@ -512,4 +622,40 @@ fn the_running_jobs_list_their_numbers_and_when_they_started() {
         queue.running_since().collect::<Vec<_>>(),
         vec![(id, &"job", at)]
     );
+}
+
+#[test]
+fn try_start_grants_when_room_allows_and_refuses_without_queueing_when_held() {
+    let mut queue = Queue::default();
+    let limits = limits(1, 16);
+    let at = std::time::Instant::now();
+    let (id, threads) = queue
+        .try_start("first", Some(&calm()), &limits, at)
+        .expect("room allows the first job");
+    assert_eq!(threads, Threads::new(16));
+    assert_eq!(queue.running_job(id), Some(&"first"));
+    assert_eq!(
+        queue.try_start("second", Some(&calm()), &limits, at),
+        Err(Hold::Full { max_jobs: 1 })
+    );
+    assert_eq!(queue.waiting().count(), 0);
+    assert_eq!(queue.held(), None);
+}
+
+#[test]
+fn try_start_does_not_cut_ahead_of_waiting_jobs() {
+    let mut queue = Queue::default();
+    let limits = limits(2, 16);
+    let at = std::time::Instant::now();
+    let warn = reading(Pressure::Warn, 1.0);
+    queue.push("first");
+    queue.push("waiting");
+    assert_eq!(admitted(&mut queue, Some(&warn), &limits, at).len(), 1);
+    assert_eq!(
+        queue.try_start("trying", Some(&calm()), &limits, at),
+        Err(Hold::Memory {
+            pressure: Pressure::Warn
+        })
+    );
+    assert_eq!(queue.waiting().copied().collect::<Vec<_>>(), ["waiting"]);
 }

@@ -4,7 +4,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::daemon::lock_path;
+use crate::socket::lock_path;
 
 /// A socket path in the temporary directory that no other test of this
 /// process uses. Dropping it removes the socket and its lock file.

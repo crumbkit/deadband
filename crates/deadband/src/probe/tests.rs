@@ -93,6 +93,7 @@ fn the_macos_probe_reads_the_machine() {
     assert!(sample.load_1m >= 0.0);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn a_value_of_an_unknown_form_offers_no_retry() {
     use crumbkit::{Failure, Recovery};
@@ -101,6 +102,7 @@ fn a_value_of_an_unknown_form_offers_no_retry() {
     assert!(matches!(failure.recovery(), Recovery::None { .. }));
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn a_failed_load_reading_offers_a_retry() {
     use crumbkit::{Failure, Recovery};
@@ -130,6 +132,7 @@ fn the_system_probe_says_why_it_cannot_read_a_missing_directory() {
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn a_failed_sysctl_names_the_sysctl_in_its_fields() {
     use crumbkit::{Failure, FieldValue};
@@ -144,6 +147,7 @@ fn a_failed_sysctl_names_the_sysctl_in_its_fields() {
     );
 }
 
+#[cfg(feature = "cli")]
 #[test]
 fn a_failed_load_reading_has_no_fields() {
     use crumbkit::Failure;
@@ -159,4 +163,186 @@ fn the_per_user_temporary_directory_is_an_existing_absolute_directory_without_a_
     assert!(directory.is_absolute(), "{directory:?}");
     assert!(directory.is_dir(), "{directory:?}");
     assert!(!directory.to_string_lossy().contains('\0'), "{directory:?}");
+}
+
+mod linux_parsers {
+    use super::super::linux::{
+        LOADAVG_PATH, MEMINFO_PATH, MemInfo, PSI_MEMORY_PATH, parse_loadavg, parse_meminfo,
+        parse_psi_memory,
+    };
+    use super::super::{Pressure, Unreadable};
+
+    #[test]
+    fn loadavg_reads_the_1_minute_load_average() {
+        let load = parse_loadavg("1.42 0.98 0.75 2/412 12345\n").expect("loadavg parses");
+        assert!((load - 1.42).abs() < f64::EPSILON, "{load}");
+    }
+
+    #[test]
+    fn loadavg_refuses_empty_negative_and_non_numeric_input() {
+        for bad in ["", "   \n", "-0.5 0.0 0.0\n", "NaN 0.0 0.0\n", "abc 0.0\n"] {
+            assert!(
+                matches!(
+                    parse_loadavg(bad),
+                    Err(Unreadable::ProcValue {
+                        path: LOADAVG_PATH,
+                        ..
+                    })
+                ),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn psi_memory_classifies_normal_warn_and_critical_from_some_avg10() {
+        let normal = "some avg10=4.99 avg60=1.00 avg300=0.50 total=100\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+        assert_eq!(parse_psi_memory(normal).ok(), Some(Pressure::Normal));
+
+        let warn = "some avg10=5.00 avg60=2.00 avg300=1.00 total=200\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+        assert_eq!(parse_psi_memory(warn).ok(), Some(Pressure::Warn));
+
+        let warn_high = "some avg10=24.99 avg60=10.00 avg300=5.00 total=300\n";
+        assert_eq!(parse_psi_memory(warn_high).ok(), Some(Pressure::Warn));
+
+        let critical = "some avg10=25.00 avg60=12.00 avg300=6.00 total=400\n";
+        assert_eq!(parse_psi_memory(critical).ok(), Some(Pressure::Critical));
+    }
+
+    #[test]
+    fn psi_memory_refuses_missing_some_line_or_malformed_avg10() {
+        for bad in [
+            "",
+            "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+            "some avg60=1.00 avg300=0.50 total=100\n",
+            "some avg10=bad avg60=0.00\n",
+            "some avg10=-1.0 avg60=0.00\n",
+        ] {
+            assert!(
+                matches!(
+                    parse_psi_memory(bad),
+                    Err(Unreadable::ProcValue {
+                        path: PSI_MEMORY_PATH,
+                        ..
+                    })
+                ),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn meminfo_reads_memory_and_swap_and_classifies_fallback_pressure() {
+        let sample = "\
+MemTotal:       10000000 kB
+MemFree:         1000000 kB
+MemAvailable:    1200000 kB
+SwapTotal:       4000000 kB
+SwapFree:        1500000 kB
+";
+        let info = parse_meminfo(sample).expect("meminfo parses");
+        assert_eq!(
+            info,
+            MemInfo {
+                mem_total_bytes: 10_000_000 * 1024,
+                mem_available_bytes: Some(1_200_000 * 1024),
+                swap_used_bytes: 2_500_000 * 1024,
+                swap_total_bytes: 4_000_000 * 1024,
+            }
+        );
+        assert_eq!(info.pressure().ok(), Some(Pressure::Normal));
+
+        let warn = MemInfo {
+            mem_available_bytes: Some(1_199_999 * 1024),
+            ..info
+        };
+        assert_eq!(warn.pressure().ok(), Some(Pressure::Warn));
+
+        let at_5_percent = MemInfo {
+            mem_available_bytes: Some(500_000 * 1024),
+            ..info
+        };
+        assert_eq!(at_5_percent.pressure().ok(), Some(Pressure::Warn));
+
+        let critical = MemInfo {
+            mem_available_bytes: Some(499_999 * 1024),
+            ..info
+        };
+        assert_eq!(critical.pressure().ok(), Some(Pressure::Critical));
+    }
+
+    #[test]
+    fn meminfo_handles_zero_or_absent_swap_and_saturates_swap_used() {
+        let no_swap = "MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\n";
+        let info = parse_meminfo(no_swap).expect("meminfo without swap parses");
+        assert_eq!(info.swap_total_bytes, 0);
+        assert_eq!(info.swap_used_bytes, 0);
+
+        let raced_swap = "MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 1000 kB\nSwapFree: 2000 kB\n";
+        let info = parse_meminfo(raced_swap).expect("raced swap saturates to 0");
+        assert_eq!(info.swap_used_bytes, 0);
+        assert_eq!(info.swap_total_bytes, 1000 * 1024);
+    }
+
+    #[test]
+    fn meminfo_refuses_missing_required_fields_or_unknown_units() {
+        for bad in [
+            "MemFree: 1000 kB\n",
+            "MemTotal: 8000 kB\nSwapTotal: 1000 kB\n",
+            "MemTotal: 8000 MB\n",
+            "MemTotal: notanumber kB\n",
+        ] {
+            assert!(
+                matches!(
+                    parse_meminfo(bad),
+                    Err(Unreadable::ProcValue {
+                        path: MEMINFO_PATH,
+                        ..
+                    })
+                ),
+                "{bad:?}"
+            );
+        }
+        let missing_avail =
+            parse_meminfo("MemTotal: 8000 kB\n").expect("parses without MemAvailable");
+        assert!(matches!(
+            missing_avail.pressure(),
+            Err(Unreadable::ProcValue {
+                path: MEMINFO_PATH,
+                ..
+            })
+        ));
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn proc_errors_report_expected_recovery_and_path_field() {
+        use crumbkit::{Failure, FieldValue, Recovery};
+
+        let io_err = Unreadable::Proc {
+            path: LOADAVG_PATH,
+            error: std::io::Error::from(std::io::ErrorKind::NotFound),
+        };
+        assert!(matches!(io_err.recovery(), Recovery::Retry));
+        assert_eq!(io_err.fields()[0].name(), "path");
+        assert_eq!(io_err.fields()[0].value(), &FieldValue::from(LOADAVG_PATH));
+
+        let parse_err = parse_loadavg("").expect_err("empty loadavg fails");
+        assert!(matches!(parse_err.recovery(), Recovery::None { .. }));
+        assert_eq!(parse_err.fields()[0].name(), "path");
+        assert_eq!(
+            parse_err.fields()[0].value(),
+            &FieldValue::from(LOADAVG_PATH)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_linux_probe_reads_the_machine() {
+        use super::super::{Probe, System};
+
+        let sample = System.sample().expect("the Linux probe reads the machine");
+        assert!(sample.swap_used_bytes <= sample.swap_total_bytes);
+        assert!(sample.load_1m >= 0.0);
+    }
 }

@@ -85,7 +85,7 @@ fn a_run_whose_label_holds_a_line_feed_is_admitted_and_status_lists_it_as_one_ro
     assert!(ended.status.success(), "{ended:?}");
     assert_eq!(String::from_utf8_lossy(&ended.stderr), "");
 
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return;
     }
     let running: Vec<&str> = status

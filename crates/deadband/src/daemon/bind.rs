@@ -14,6 +14,8 @@ use crumbkit_durable::{LockError, PathLock, private_dir};
 use rustix::fs::Mode;
 use rustix::process::{Resource, Rlimit, getrlimit, getuid, setrlimit, umask};
 
+pub use crate::socket::{DirectoryFault, lock_path};
+
 /// The code of a refusal to start a daemon while another one holds the
 /// same socket.
 pub const DAEMON_RUNNING: Code = Code::from_spelling("deadband::daemon::running");
@@ -121,34 +123,6 @@ impl fmt::Display for Unbound {
 
 impl std::error::Error for Unbound {}
 
-/// Why a directory that deadband owns for its socket is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DirectoryFault {
-    /// What is at the path is not a directory. A symlink counts, because it
-    /// could lead anywhere.
-    NotDirectory,
-    /// Another user owns the directory.
-    Owner {
-        /// The uid of the owner.
-        owner: u32,
-    },
-    /// Other users can enter or change the directory.
-    Mode {
-        /// The directory's permission bits.
-        mode: u32,
-    },
-}
-
-impl fmt::Display for DirectoryFault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotDirectory => f.write_str("is not a directory"),
-            Self::Owner { owner } => write!(f, "belongs to uid {owner}"),
-            Self::Mode { mode } => write!(f, "has mode {mode:04o}, which lets others use it"),
-        }
-    }
-}
-
 /// Makes `directory` with mode 0700 when it does not exist, and checks that
 /// it is a directory (not a symlink) that this user owns and that no one
 /// else can enter or change. A directory that fails the check is left as
@@ -222,14 +196,6 @@ pub struct Bound {
     /// The lock on the lock file next to the socket, which the daemon's
     /// watchdog and sampler check with [`PathLock::still_current`].
     pub(super) lock: Arc<PathLock>,
-}
-
-/// Returns the path of the lock file next to the socket at `path`.
-#[must_use]
-pub fn lock_path(path: &Path) -> PathBuf {
-    let mut lock = path.as_os_str().to_owned();
-    lock.push(".lock");
-    PathBuf::from(lock)
 }
 
 /// Makes the socket at `path` and listens on it.

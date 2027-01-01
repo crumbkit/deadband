@@ -15,8 +15,8 @@ use crate::admit::Threads;
 use crate::client::{
     Admission, Unasked, ask_checked, check_directory, connect_checked, jobs_checked, peer_uid,
 };
-use crate::daemon::DirectoryFault;
-use crate::protocol::{Jobs, Reply, Request, read_line};
+use crate::protocol::{Ask, Jobs, Reply, Request, read_line};
+use crate::socket::DirectoryFault;
 use crate::testing::{TestHome, socket_path};
 
 /// Returns the uid of the user who runs the tests.
@@ -73,7 +73,7 @@ fn a_daemon_of_the_same_user_is_sent_the_command_line_and_grants_the_job() {
     assert!(matches!(admission, Admission::Granted(_)), "{admission:?}");
     assert_eq!(
         received.recv().expect("the ask arrives"),
-        Request::Ask(job())
+        Request::Ask(Ask::blocking(job()))
     );
 }
 

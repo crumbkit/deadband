@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "cli")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +37,8 @@ fn clean(text: &str, most: usize) -> String {
 /// control character replaced by a space. Deserializing runs the same
 /// constructor, so a label cannot carry a terminal escape into the view,
 /// even from a bad daemon.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 #[serde(from = "String")]
 pub struct Label(String);
 
@@ -64,7 +66,8 @@ impl From<String> for Label {
 /// [`SHORT_BYTES`] bytes. The daemon computes it, and the full command line
 /// never reaches a display through it. Deserializing cleans the text as
 /// [`Label`] does. An empty short command says that the rule kept no word.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 #[serde(from = "String")]
 pub struct Short(String);
 
