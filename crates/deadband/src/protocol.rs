@@ -2,9 +2,10 @@
 //! JSON object per line.
 //!
 //! A client opens one connection per request. `run` sends [`Request::Ask`],
-//! reads [`Reply::Granted`] or [`Reply::Queued`] and then, if it waited,
-//! [`Reply::Granted`], which carries the job's threads, keeps the connection
-//! open while its job runs, and sends [`Request::Done`] when the job ends.
+//! reads [`Reply::Granted`] or [`Reply::Queued`] (or [`Reply::Busy`] for
+//! `run --try`) and then, if it waited, [`Reply::Granted`], which carries
+//! the job's threads, keeps the connection open while its job runs, and
+//! sends [`Request::Done`] when the job ends.
 //! The daemon counts the job as running until that line arrives or the
 //! connection closes. `run --now` sends [`Request::Now`] without waiting for
 //! a reply and keeps the connection open while its job runs. `status` sends
@@ -14,6 +15,7 @@
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
+#[cfg(feature = "cli")]
 use schemars::JsonSchema;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -33,6 +35,19 @@ pub use self::timeline::{
 /// line in memory.
 pub const MAX_LINE: u64 = 64 * 1024;
 
+/// Validates that `value` is a JSON object whose `label`, when present,
+/// holds no control characters.
+fn check_job_object(value: &serde_json::Value) -> Result<(), &'static str> {
+    if !value.is_object() {
+        return Err("a job is not a JSON object");
+    }
+    let label = value.get("label").and_then(serde_json::Value::as_str);
+    if label.is_some_and(|text| text.chars().any(char::is_control)) {
+        return Err("a job's label holds a control character");
+    }
+    Ok(())
+}
+
 /// Reads the job of a [`Request`], and refuses one that is not a JSON
 /// object or whose label holds a control character, so the line that
 /// carries it is malformed. A job written as an array is refused because
@@ -43,23 +58,61 @@ pub const MAX_LINE: u64 = 64 * 1024;
 /// the jobs of an older daemon that accepted one.
 fn checked_job<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Job, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
-    if !value.is_object() {
-        return Err(D::Error::custom("a job is not a JSON object"));
-    }
-    let label = value.get("label").and_then(serde_json::Value::as_str);
-    if label.is_some_and(|text| text.chars().any(char::is_control)) {
-        return Err(D::Error::custom("a job's label holds a control character"));
-    }
+    check_job_object(&value).map_err(D::Error::custom)?;
     Job::deserialize(value).map_err(D::Error::custom)
 }
 
+/// Reads an [`Ask`] request with the same object and label checks as
+/// [`checked_job`].
+fn checked_ask<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Ask, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    check_job_object(&value).map_err(D::Error::custom)?;
+    Ask::deserialize(value).map_err(D::Error::custom)
+}
+
+/// What a client sends in [`Request::Ask`].
+///
+/// The `job` fields flatten into the JSON object and `try_only` is omitted
+/// when false, so older clients and older daemons remain wire-compatible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ask {
+    /// The job to start.
+    #[serde(flatten)]
+    pub job: Job,
+    /// When true, the daemon answers [`Reply::Busy`] at once instead of
+    /// queueing the job if it cannot start immediately.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub try_only: bool,
+}
+
+impl Ask {
+    /// Returns a blocking ask for `job`.
+    #[must_use]
+    pub const fn blocking(job: Job) -> Self {
+        Self {
+            job,
+            try_only: false,
+        }
+    }
+
+    /// Returns a non-blocking (`--try`) ask for `job`.
+    #[must_use]
+    pub const fn try_only(job: Job) -> Self {
+        Self {
+            job,
+            try_only: true,
+        }
+    }
+}
+
 /// A job, as a client describes it and the daemon lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 pub struct Job {
     /// The label that `--label` gave, or the program's name. A request whose
     /// label holds a control character, such as a line feed, is refused,
     /// and a listed label has each control character replaced by a space.
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "cli", schemars(with = "String"))]
     pub label: Label,
     /// The process ID of the `deadband run` that asked for the job.
     pub pid: u32,
@@ -84,7 +137,7 @@ pub struct Job {
     /// ignores whatever a client sent. A client and an older daemon send
     /// none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<u64>")]
+    #[cfg_attr(feature = "cli", schemars(with = "Option<u64>"))]
     pub id: Option<JobId>,
 }
 
@@ -105,8 +158,9 @@ pub fn job_cwd(path: &Path) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
-    /// Asks to start a job, and waits for [`Reply::Granted`].
-    Ask(#[serde(deserialize_with = "checked_job")] Job),
+    /// Asks to start a job, waiting for [`Reply::Granted`] unless
+    /// `try_only` is set.
+    Ask(#[serde(deserialize_with = "checked_ask")] Ask),
     /// Tells the daemon that a job starts immediately without waiting
     /// (`deadband run --now`). It has no reply, and the connection stays
     /// open while the job runs. Also accepts the older `"seat"` tag so
@@ -155,6 +209,12 @@ pub enum Reply {
         /// daemon does not know.
         held: Option<Hold>,
     },
+    /// The job cannot start right now, in answer to a non-blocking ask
+    /// (`try_only: true`).
+    Busy {
+        /// Why the job could not start right now.
+        held: Hold,
+    },
     /// The running and waiting jobs.
     Jobs(Jobs),
     /// The jobs that `deadband top` draws.
@@ -164,7 +224,8 @@ pub enum Reply {
 /// The daemon's running and waiting jobs. The daemon sends each job as a
 /// [`Job`], and `deadband status` prints each one as the type that leaves
 /// out its command line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 pub struct Jobs<J = Job> {
     /// The most jobs that the daemon lets run at once.
     pub max_jobs: usize,

@@ -9,10 +9,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use super::{Admitted, Asked, admit, start_now};
-use crate::admit::Threads;
+use super::{Admitted, Asked, admit, admit_try, start_now};
+use crate::admit::{Hold, Threads};
 use crate::environment::{Environment, HELD};
-use crate::protocol::{Label, Reply, Request, read_line, write_line};
+use crate::protocol::{Ask, Label, Reply, Request, read_line, write_line};
 use crate::testing::{TestSocket, socket_path};
 use crate::throttle::{NORMAL_NICE, own_priority};
 
@@ -90,9 +90,12 @@ fn admit_with_a_grant_holds_the_lease_and_gives_the_granted_threads() {
     assert!(lines.is_empty(), "{lines:?}");
     assert_eq!(result.variables(), environment.job_variables(3, true));
     assert!(result.variables().iter().any(|(name, _)| *name == HELD));
-    let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
+    let Request::Ask(Ask { job, try_only }) =
+        received.recv_timeout(WAIT).expect("the daemon was asked")
+    else {
         panic!("the first request was not an ask");
     };
+    assert!(!try_only);
     assert_eq!(job.label.as_str(), "build");
     assert_eq!(job.command, "make all");
     assert_eq!(job.pid, std::process::id());
@@ -108,7 +111,8 @@ fn admit_sends_the_working_directory_of_the_environment() {
         ..Environment::default()
     };
     let (_result, _) = admitted(&socket, &environment);
-    let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
+    let Request::Ask(Ask { job, .. }) = received.recv_timeout(WAIT).expect("the daemon was asked")
+    else {
         panic!("the first request was not an ask");
     };
     assert_eq!(job.cwd.as_deref(), Some("/work/repo"));
@@ -120,7 +124,8 @@ fn admit_without_a_working_directory_sends_none() {
         threads: Threads::new(3),
     }]);
     let (_result, _) = admitted(&socket, &Environment::default());
-    let Request::Ask(job) = received.recv_timeout(WAIT).expect("the daemon was asked") else {
+    let Request::Ask(Ask { job, .. }) = received.recv_timeout(WAIT).expect("the daemon was asked")
+    else {
         panic!("the first request was not an ask");
     };
     assert_eq!(job.cwd, None);
@@ -438,7 +443,7 @@ fn asked_in(workspace: Option<&str>) -> Request {
 #[test]
 fn a_caller_that_names_a_workspace_sends_it_with_the_job() {
     let request = asked_in(Some("triage"));
-    let Request::Ask(job) = request else {
+    let Request::Ask(Ask { job, .. }) = request else {
         panic!("admit sent {request:?}");
     };
     assert_eq!(job.workspace, Some(Label::new("triage")));
@@ -448,5 +453,120 @@ fn a_caller_that_names_a_workspace_sends_it_with_the_job() {
 #[test]
 fn a_caller_that_names_no_workspace_sends_none_and_leaves_it_to_the_daemon() {
     let request = asked_in(None);
-    assert!(matches!(request, Request::Ask(job) if job.workspace.is_none()));
+    assert!(matches!(request, Request::Ask(Ask { job, .. }) if job.workspace.is_none()));
+}
+
+#[test]
+fn admit_try_grants_a_lease_and_sets_try_only_on_the_wire() {
+    let (socket, received) = scripted(vec![Reply::Granted {
+        threads: Threads::new(3),
+    }]);
+    let environment = Environment::default();
+    let asked = Asked {
+        socket: &socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command: "make all",
+        workspace: None,
+    };
+    let mut lines = Vec::new();
+    let result = admit_try(&asked, &mut |line: &str| lines.push(line.to_owned()))
+        .expect("the daemon granted the job");
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(result.variables(), environment.job_variables(3, true));
+    let Request::Ask(Ask { job, try_only }) =
+        received.recv_timeout(WAIT).expect("the daemon was asked")
+    else {
+        panic!("admit_try did not send Ask");
+    };
+    assert!(try_only);
+    assert_eq!(job.label.as_str(), "build");
+}
+
+#[test]
+fn admit_try_returns_err_with_the_hold_when_the_daemon_answers_busy() {
+    let hold = Hold::Full { max_jobs: 2 };
+    let (socket, _received) = scripted(vec![Reply::Busy { held: hold }]);
+    let environment = Environment::default();
+    let asked = Asked {
+        socket: &socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command: "make all",
+        workspace: None,
+    };
+    let mut lines = Vec::new();
+    let err = admit_try(&asked, &mut |line: &str| lines.push(line.to_owned()))
+        .expect_err("the daemon refused the try ask");
+    assert!(lines.is_empty(), "{lines:?}");
+    assert_eq!(err, Some(hold));
+}
+
+#[test]
+fn admit_try_treats_a_queued_reply_from_an_older_daemon_as_busy() {
+    let hold = Hold::Full { max_jobs: 1 };
+    let (socket, _received) = scripted(vec![Reply::Queued {
+        ahead: 0,
+        held: Some(hold),
+    }]);
+    let environment = Environment::default();
+    let asked = Asked {
+        socket: &socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command: "make all",
+        workspace: None,
+    };
+    let err = admit_try(&asked, &mut |_: &str| {}).expect_err("an older daemon's queue is busy");
+    assert_eq!(err, Some(hold));
+}
+
+#[test]
+fn admit_try_fails_open_when_the_daemon_is_not_running() {
+    let socket = socket_path();
+    let environment = Environment::default();
+    let asked = Asked {
+        socket: &socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command: "make all",
+        workspace: None,
+    };
+    let mut lines = Vec::new();
+    let result = admit_try(&asked, &mut |line: &str| lines.push(line.to_owned()))
+        .expect("missing daemon fails open");
+    assert_eq!(
+        lines,
+        [format!(
+            "the daemon is not running (nothing listens on {}), so the job starts now",
+            socket.display()
+        )]
+    );
+    assert_eq!(result.variables(), capped(4));
+}
+
+#[test]
+fn admit_try_inside_a_held_job_asks_nothing() {
+    let socket = socket_path();
+    let environment = Environment {
+        held: true,
+        ..Environment::default()
+    };
+    let asked = Asked {
+        socket: &socket,
+        environment: &environment,
+        cores: cores(8),
+        label: "build",
+        command: "make all",
+        workspace: None,
+    };
+    let mut lines = Vec::new();
+    let result = admit_try(&asked, &mut |line: &str| lines.push(line.to_owned()))
+        .expect("held job asks nothing");
+    assert!(lines.is_empty(), "{lines:?}");
+    assert!(result.variables().is_empty());
 }

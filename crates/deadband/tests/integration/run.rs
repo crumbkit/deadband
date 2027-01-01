@@ -166,6 +166,40 @@ fn run_without_a_daemon_exits_with_the_command_and_says_in_one_line_that_the_dae
 }
 
 #[test]
+fn run_with_try_grants_when_room_exits_75_when_busy_and_fails_open_without_a_daemon() {
+    let no_daemon = socket("try-none");
+    let open = output(deadband(&no_daemon.0, &["run", "--try", "--", "true"]));
+    assert!(open.status.success(), "{open:?}");
+    let open_err = String::from_utf8_lossy(&open.stderr);
+    assert!(open_err.contains("the daemon is not running"), "{open_err}");
+
+    let socket = socket("try-busy");
+    let _daemon = Daemon::start(&socket.0, "1");
+    let granted = output(deadband(&socket.0, &["run", "--try", "--", "true"]));
+    assert!(granted.status.success(), "{granted:?}");
+
+    let mut held = piped_job(&socket.0, "echo started; cat")
+        .spawn()
+        .expect("the holding job starts");
+    assert_eq!(
+        line(held.stdout.take().expect("piped")).expect("reads"),
+        "started\n"
+    );
+
+    let busy = output(deadband(&socket.0, &["run", "--try", "--", "true"]));
+    assert_eq!(busy.status.code(), Some(75), "{busy:?}");
+    let busy_err = String::from_utf8_lossy(&busy.stderr);
+    assert_eq!(busy_err.lines().count(), 1, "{busy_err}");
+    assert!(
+        busy_err.contains("the daemon already runs 1 job"),
+        "{busy_err}"
+    );
+
+    drop(held.stdin.take().expect("piped"));
+    assert!(held.wait().expect("the holding job ends").success());
+}
+
+#[test]
 fn a_job_whose_daemon_stops_ends_normally_with_its_own_exit_code() {
     let socket = socket("gone");
     let socket = &socket.0;
@@ -329,8 +363,8 @@ mod forwarding {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod macos {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod probed {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 

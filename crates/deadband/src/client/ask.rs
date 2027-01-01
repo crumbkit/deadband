@@ -11,11 +11,11 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use super::{
-    ANSWER_WITHIN, Admission, Deadline, PeerUid, Unasked, connect, exchange, peer_uid, reply,
-    wrong_reply,
+    ANSWER_WITHIN, Admission, Deadline, PeerUid, TryAdmission, Unasked, connect, exchange,
+    peer_uid, reply, wrong_reply,
 };
 use crate::admit::{Hold, Threads};
-use crate::protocol::{Job, Reply, Request, write_line};
+use crate::protocol::{Ask, Job, Reply, Request, write_line};
 
 /// A granted job's open Unix socket connection to the daemon.
 ///
@@ -116,7 +116,12 @@ fn try_ask(
     queued: impl FnOnce(usize, Option<Hold>),
     peer: PeerUid,
 ) -> Result<Lease, Unasked> {
-    let (mut reader, first) = exchange(path, &Request::Ask(job.clone()), answer_within, peer)?;
+    let (mut reader, first) = exchange(
+        path,
+        &Request::Ask(Ask::blocking(job.clone())),
+        answer_within,
+        peer,
+    )?;
     let threads = match first {
         Reply::Granted { threads } => threads,
         Reply::Queued { ahead, held } => {
@@ -131,6 +136,40 @@ fn try_ask(
     };
     let stream = reader.into_inner().stream;
     Ok(Lease::new(stream, threads))
+}
+
+/// Asks the daemon at `path` to start `job` without waiting.
+///
+/// Returns [`TryAdmission::Granted`] when the daemon admits the job at once,
+/// [`TryAdmission::Busy`] when the daemon cannot admit it right now, or
+/// [`TryAdmission::Open`] when the daemon cannot be asked.
+pub fn ask_try(path: &Path, job: &Job, answer_within: Duration) -> TryAdmission {
+    ask_try_checked(path, job, answer_within, peer_uid)
+}
+
+/// Asks without waiting as [`ask_try`] does, and reads the owner of the
+/// daemon with `peer`.
+fn ask_try_checked(path: &Path, job: &Job, answer_within: Duration, peer: PeerUid) -> TryAdmission {
+    let (reader, first) = match exchange(
+        path,
+        &Request::Ask(Ask::try_only(job.clone())),
+        answer_within,
+        peer,
+    ) {
+        Ok(pair) => pair,
+        Err(unasked) => return TryAdmission::Open(unasked),
+    };
+    match first {
+        Reply::Granted { threads } => {
+            let stream = reader.into_inner().stream;
+            TryAdmission::Granted(Lease::new(stream, threads))
+        }
+        Reply::Busy { held } => TryAdmission::Busy(Some(held)),
+        // An older daemon ignores `try_only` and queues the job; dropping
+        // `reader` closes the connection so the daemon removes it at once.
+        Reply::Queued { held, .. } => TryAdmission::Busy(held),
+        _ => TryAdmission::Open(wrong_reply()),
+    }
 }
 
 /// Tells the daemon at `path` that `job` starts now with `threads` threads

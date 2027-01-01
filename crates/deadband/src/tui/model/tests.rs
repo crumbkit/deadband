@@ -302,6 +302,7 @@ fn each_hold_maps_to_its_place_on_the_strip() {
             Some(Hold::Disk {
                 free_bytes: 1,
                 total_bytes: 2,
+                cap: None,
             }),
             Gate::Disk,
         ),

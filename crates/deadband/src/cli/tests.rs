@@ -12,15 +12,15 @@ use std::time::Duration;
 use crumbkit::Sink;
 
 use super::{
-    Cli, EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, Machine, TOOL, dispatch,
-    run_to,
+    Cli, EXIT_BUSY, EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, Machine, TOOL,
+    dispatch, run_to,
 };
 use crate::admit::{GIB, Hold, Threads};
 use crate::daemon::{Log, Settings, bind, serve};
 use crate::environment::Environment;
 use crate::probe::{Disk, Pressure, Probe, Sample, Unreadable};
 use crate::protocol::{
-    Exit, Job, JobState, Jobs, Label, Reply, Request, Short, read_line, write_line,
+    Ask, Exit, Job, JobState, Jobs, Label, Reply, Request, Short, read_line, write_line,
 };
 use crate::testing::{TestHome, TestSocket, socket_path};
 
@@ -161,7 +161,7 @@ fn ask(socket: &Path, label: &str) -> (UnixStream, Reply) {
         short: None,
         id: None,
     };
-    write_line(&mut stream, &Request::Ask(job)).expect("the request writes");
+    write_line(&mut stream, &Request::Ask(Ask::blocking(job))).expect("the request writes");
     let mut reader = BufReader::new(stream.try_clone().expect("the stream clones"));
     let reply = read_line(&mut reader)
         .expect("the reply reads")
@@ -956,4 +956,35 @@ fn schemas_show_prints_the_status_schema() {
 fn schemas_show_refuses_a_document_deadband_does_not_print() {
     let (code, _, err) = Test::new(Fixed).run(&["schemas", "show", "deadband/nothing/v1"]);
     assert_ne!(code, 0, "{err}");
+}
+
+#[test]
+fn run_with_try_and_now_is_refused_by_the_parser() {
+    let (code, _, err) = Test::new(Fixed).run(&["run", "--try", "--now", "--", "true"]);
+    assert_ne!(code, 0, "{err}");
+}
+
+#[test]
+fn run_with_try_exits_75_and_names_the_hold_when_the_daemon_is_busy() {
+    let test = Test::new(Fixed);
+    test.start_daemon(1);
+    let (_held, reply) = ask(&test.machine.socket, "first");
+    assert!(matches!(reply, Reply::Granted { .. }), "{reply:?}");
+
+    let (code, _, err) = test.run(&["run", "--try", "--", "true"]);
+    assert_eq!(code, EXIT_BUSY, "{err}");
+    let log = test.log();
+    assert!(
+        log.contains("the daemon already runs 1 job, its most at once"),
+        "{log}"
+    );
+}
+
+#[test]
+fn run_with_try_fails_open_when_no_daemon_runs() {
+    let test = Test::new(Fixed);
+    let (code, _, err) = test.run(&["run", "--try", "--", "true"]);
+    assert_eq!(code, 0, "{err}");
+    let log = test.log();
+    assert!(log.contains("the daemon is not running"), "{log}");
 }

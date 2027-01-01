@@ -25,6 +25,10 @@ pub const EXIT_DAEMON: u8 = 4;
 #[cfg(feature = "tui")]
 pub const EXIT_TOP: u8 = 5;
 
+/// The exit code of a `deadband run --try` that could not start right now
+/// because the daemon held it (`EX_TEMPFAIL`).
+pub const EXIT_BUSY: u8 = 75;
+
 /// The exit code of a `deadband run` whose program was found but could not
 /// start, as `env` and `timeout` report it.
 pub const EXIT_NOT_STARTED: u8 = 126;
@@ -70,6 +74,10 @@ pub const TOOL: Tool = Tool::new()
                         Example::new(
                             &["--now", "--", "cargo", "test"],
                             "Run cargo test at once, without the wait",
+                        ),
+                        Example::new(
+                            &["--try", "--", "cargo", "test"],
+                            "Run cargo test now if headroom allows, or exit 75 without waiting",
                         ),
                     ])
                     .effects(Effects::additive().all_or_none().open_world())
@@ -134,6 +142,11 @@ pub const TOOL: Tool = Tool::new()
             )
             .commands(&[&["daemon"]])
             .failures(&[SOCKET_UNUSABLE, SOCKET_DIRECTORY]),
+            Exit::new(
+                EXIT_BUSY,
+                "`run --try` could not start the job right now because the daemon held it.",
+            )
+            .commands(&[&["run"]]),
             Exit::new(
                 EXIT_NOT_STARTED,
                 "the program given to `run` was found but could not start.",

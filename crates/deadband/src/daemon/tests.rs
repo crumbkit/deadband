@@ -16,7 +16,7 @@ use super::{
 };
 use crate::admit::{GIB, Hold, JobId, Threads};
 use crate::probe::{Disk, Pressure, Probe, Sample, Unreadable};
-use crate::protocol::{Job, Jobs, Label, Reply, Request, Short, read_line, write_line};
+use crate::protocol::{Ask, Job, Jobs, Label, Reply, Request, Short, read_line, write_line};
 use crate::testing::{TestSocket, socket_path};
 
 mod liveness;
@@ -154,7 +154,13 @@ impl Client {
 
     fn ask(path: &Path, label: &str) -> Self {
         let mut client = Self::connect(path);
-        client.send(&Request::Ask(job(label)));
+        client.send(&Request::Ask(Ask::blocking(job(label))));
+        client
+    }
+
+    fn try_ask(path: &Path, label: &str) -> Self {
+        let mut client = Self::connect(path);
+        client.send(&Request::Ask(Ask::try_only(job(label))));
         client
     }
 
@@ -631,4 +637,48 @@ fn a_daemon_stops_serving_when_its_sampler_panics() {
         .recv_timeout(REPLY_WITHIN)
         .expect("the daemon stops serving");
     assert!(error.to_string().contains("sampler"), "{error}");
+}
+
+#[test]
+fn a_try_ask_grants_when_room_allows_and_returns_busy_without_queueing_when_full() {
+    let dial = Dial::new(Pressure::Normal);
+    let (path, _) = start(1, &dial);
+    let mut first = Client::try_ask(&path, "first");
+    assert_eq!(first.reply(), granted(1));
+
+    let mut second = Client::try_ask(&path, "second");
+    assert_eq!(
+        second.reply(),
+        Reply::Busy {
+            held: Hold::Full { max_jobs: 1 }
+        }
+    );
+    let listed = jobs(&path);
+    assert_eq!(listed.running.len(), 1);
+    assert!(listed.waiting.is_empty());
+    assert_eq!(listed.held, None);
+}
+
+#[test]
+fn a_try_ask_does_not_cut_ahead_of_a_waiting_job() {
+    let dial = Dial::new(Pressure::Warn);
+    let (path, _) = start(2, &dial);
+    let mut first = Client::ask(&path, "first");
+    assert_eq!(first.reply(), granted(2));
+    let mut waiting = Client::ask(&path, "waiting");
+    assert!(matches!(waiting.reply(), Reply::Queued { ahead: 0, .. }));
+
+    let mut trying = Client::try_ask(&path, "trying");
+    assert_eq!(
+        trying.reply(),
+        Reply::Busy {
+            held: Hold::Memory {
+                pressure: Pressure::Warn
+            }
+        }
+    );
+    let listed = jobs(&path);
+    assert_eq!(listed.running.len(), 1);
+    assert_eq!(listed.waiting.len(), 1);
+    assert_eq!(listed.waiting[0].label.as_str(), "waiting");
 }

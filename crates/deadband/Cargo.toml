@@ -10,49 +10,60 @@ publish = false
 [[bin]]
 name = "deadband"
 path = "src/main.rs"
+required-features = ["cli"]
 # The binary has no API to document, and its docs would take the crate name
 # that rustdoc gives the library docs.
 doc = false
 
 [features]
-default = ["tui"]
+default = ["cli", "tui"]
+# The `deadband` binary, daemon, and command-line conventions. A program that
+# embeds only the admission library sets `default-features = false`, so it
+# inherits no crumbkit, clap, schemars, signal-hook or ratatui dependencies.
+cli = [
+    "dep:clap",
+    "dep:crumbkit",
+    "dep:crumbkit-skills",
+    "dep:crumbkit-usage",
+    "dep:crumbkit-durable",
+    "dep:schemars",
+    "dep:signal-hook",
+]
 # `deadband top`. A program that embeds the deadband library sets
 # `default-features = false`, so it does not inherit ratatui.
-tui = ["dep:ratatui"]
+tui = ["cli", "dep:ratatui"]
 
 [dependencies]
 # clap parses the command line. These are the user-facing features that a
 # binary chooses: help, usage lines and the context of a refusal.
-clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context"], optional = true }
 # crumbkit holds the command-line conventions: parsing, `--json` documents
 # and failures with stable codes. The derive feature writes each failure type's
 # `Failure` impl from attributes, and the complete feature answers a shell's
 # completion request and gives `deadband completion print`.
-crumbkit = { version = "0.12.0", features = ["derive", "complete"] }
+crumbkit = { version = "0.12.0", features = ["derive", "complete"], optional = true }
 # crumbkit-skills gives the `deadband` command `skills install`, `skills check`
 # and `skills print`, which install the agent skill that deadband embeds into
 # the agent skills directories and check the installed copies.
-crumbkit-skills = "0.12.0"
+crumbkit-skills = { version = "0.12.0", optional = true }
 # crumbkit-usage keeps deadband's local JSONL usage log, one line per run that
 # records the run's shape and never a value the caller typed.
-crumbkit-usage = "0.12.0"
+crumbkit-usage = { version = "0.12.0", optional = true }
 # crumbkit-durable's PathLock takes the daemon's socket lock, and its
 # private_dir makes and checks the daemon's fallback socket directory.
-crumbkit-durable = "0.12.0"
-# serde and schemars derive the JSON form and the JSON Schema of the sample
-# that `deadband status --json` prints. crumbkit already depends on both.
+crumbkit-durable = { version = "0.12.0", optional = true }
+# serde writes and reads the wire JSON messages; schemars derives the JSON
+# Schema of `deadband status --json` when the `cli` feature is enabled.
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
-schemars = { version = "1.2.3", default-features = false, features = ["std", "derive"] }
+schemars = { version = "1.2.3", default-features = false, features = ["std", "derive"], optional = true }
 # serde_json writes and reads the one-line JSON messages that `run`,
-# `status`, `top` and the daemon exchange over the socket. crumbkit already
-# depends on it.
+# `status`, `top` and the daemon exchange over the socket.
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 # rustix sets the umask while the daemon makes its socket, raises the limit
 # on open files, names the errors of a failed accept, polls the listening
 # socket with a timeout (the `event` feature) so the accept loop notices that
 # the daemon should stop, and reads the uid of the process that listens on a
-# socket on Linux (the `net` feature), all without unsafe code. crumbkit
-# already depends on it on Unix.
+# socket on Linux (the `net` feature), all without unsafe code.
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process", "event", "net"] }
 
 # signal-hook gives `deadband run` a safe way to receive the signals that its
@@ -63,7 +74,7 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "fs",
 # crossterm's copy. crumbkit-usage builds 0.4 as well, so the lockfile holds
 # both until crossterm moves to 0.4. Revisit this pin then.
 # .github/dependabot.yml ignores 0.4 until then.
-signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
+signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"], optional = true }
 
 # ratatui draws `deadband top`, and its crossterm feature owns the terminal.
 # The eval /evals/deadband-top-terminal-library chose it over ratatui-core

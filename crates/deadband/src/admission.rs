@@ -8,15 +8,17 @@
 //! share of the cores, and the line passed to `notify` says why. A daemon
 //! that is missing, gone or slow to answer does not block a job: the daemon
 //! has 2 seconds to take the `Ask` request and send its first answer
-//! (`Granted` or `Queued`). Once `Queued` arrives, a waiting job waits
-//! without a deadline until the daemon grants it or closes the connection.
+//! (`Granted`, `Queued` or `Busy`). Once `Queued` arrives, a waiting job
+//! waits without a deadline until the daemon grants it or closes the
+//! connection.
 //!
 //! The job's `pid` in the daemon's listing is the calling process's id
 //! (`std::process::id()`). A program that holds the lease for a child
 //! process reports its own pid, not the child's.
 //!
-//! [`start_now`] starts the job without the wait and tells the daemon that
-//! it runs.
+//! [`admit_try`] asks for a place without waiting, returning `Err` with the
+//! hold when the daemon cannot start the job right now. [`start_now`] starts
+//! the job without the wait and tells the daemon that it runs.
 //!
 //! `admit` writes nothing to a log or to standard error. Each line it has
 //! to report goes to the `notify` callback, and the caller chooses where
@@ -26,9 +28,8 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::ExitStatus;
 
-use crate::admit::{Hold, Limits, Threads};
-use crate::client::{self, ANSWER_WITHIN, Admission, Lease};
-use crate::daemon;
+use crate::admit::{Hold, Limits, Threads, default_max_jobs};
+use crate::client::{self, ANSWER_WITHIN, Admission, Lease, TryAdmission};
 use crate::environment::Environment;
 use crate::protocol::{Job, Label, job_cwd};
 use crate::throttle::{self, NORMAL_NICE};
@@ -168,6 +169,42 @@ pub(crate) fn admit_saying(
             None
         }
     };
+    admitted_with(asked, lease)
+}
+
+/// Asks the daemon to admit the job `asked` describes without waiting
+/// (`deadband run --try`).
+///
+/// Returns `Ok` with an [`Admitted`] when the daemon grants the job at once,
+/// when the daemon cannot be asked (failing open and reporting why to
+/// `notify`), or when `DEADBAND_HELD` or `DEADBAND_BYPASS` skips admission.
+///
+/// # Errors
+///
+/// Returns `Err` with the [`Hold`] that kept the job from starting when the
+/// daemon could not grant a place right now, without queueing the job, or
+/// `Err(None)` when an older daemon queued the job without giving a reason.
+pub fn admit_try(
+    asked: &Asked<'_>,
+    notify: &mut impl FnMut(&str),
+) -> Result<Admitted, Option<Hold>> {
+    if asks_nothing(asked.environment) {
+        return Ok(UNASKED);
+    }
+    let job = job(asked);
+    let lease = match client::ask_try(asked.socket, &job, ANSWER_WITHIN) {
+        TryAdmission::Granted(lease) => Some(lease),
+        TryAdmission::Busy(held) => return Err(held),
+        TryAdmission::Open(unasked) => {
+            notify(&format!("{unasked}, so the job starts now"));
+            None
+        }
+    };
+    Ok(admitted_with(asked, lease))
+}
+
+/// Builds an [`Admitted`] from `asked` and an optional `lease`.
+fn admitted_with(asked: &Asked<'_>, lease: Option<Lease>) -> Admitted {
     let environment = asked.environment;
     let variables = match &lease {
         Some(lease) => environment.job_variables(lease.threads().get(), true),
@@ -226,7 +263,7 @@ const fn asks_nothing(environment: &Environment) -> bool {
 /// the cores under the default most jobs.
 fn default_threads(asked: &Asked<'_>) -> Threads {
     let limits = Limits {
-        max_jobs: daemon::default_max_jobs(asked.cores),
+        max_jobs: default_max_jobs(asked.cores),
         cores: asked.cores,
     };
     limits.parallelism()

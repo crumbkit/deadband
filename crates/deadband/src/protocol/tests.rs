@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::{
-    Ago, Exit, Job, JobRecord, JobState, Jobs, LABEL_BYTES, Label, MAX_CWD, MAX_LINE, Reply,
+    Ago, Ask, Exit, Job, JobRecord, JobState, Jobs, LABEL_BYTES, Label, MAX_CWD, MAX_LINE, Reply,
     Request, SHORT_BYTES, Short, Timeline, job_cwd, read_line, write_line,
 };
 use crate::admit::{Hold, JobId, Threads};
@@ -31,14 +31,14 @@ fn a_job_with_a_workspace_and_a_short_command_reads_back_as_itself() {
         short: Some(Short::new("cargo nextest run")),
         ..job()
     };
-    let text = line(&Request::Ask(shown.clone()));
+    let text = line(&Request::Ask(Ask::blocking(shown.clone())));
     assert!(
         text.contains(r#""workspace":"triage","short":"cargo nextest run""#),
         "{text}"
     );
     assert_eq!(
         read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads"),
-        Some(Request::Ask(shown))
+        Some(Request::Ask(Ask::blocking(shown)))
     );
 }
 
@@ -90,8 +90,12 @@ fn line<T: serde::Serialize>(message: &T) -> String {
 #[test]
 fn each_request_is_one_json_line() {
     assert_eq!(
-        line(&Request::Ask(job())),
+        line(&Request::Ask(Ask::blocking(job()))),
         "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\"}}\n"
+    );
+    assert_eq!(
+        line(&Request::Ask(Ask::try_only(job()))),
+        "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"try_only\":true}}\n"
     );
     assert_eq!(line(&Request::Status), "\"status\"\n");
     assert_eq!(
@@ -101,6 +105,25 @@ fn each_request_is_one_json_line() {
         }),
         "{\"done\":{\"exit_code\":3}}\n"
     );
+}
+
+#[test]
+fn a_try_ask_and_an_older_blocking_ask_both_round_trip() {
+    let older = "{\"ask\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\"}}\n";
+    assert_eq!(
+        read_line::<Request>(&mut BufReader::new(older.as_bytes())).expect("reads"),
+        Some(Request::Ask(Ask::blocking(job())))
+    );
+    let trying = line(&Request::Ask(Ask::try_only(job())));
+    assert_eq!(
+        read_line::<Request>(&mut BufReader::new(trying.as_bytes())).expect("reads"),
+        Some(Request::Ask(Ask::try_only(job())))
+    );
+    let bad =
+        "{\"ask\":{\"label\":\"x\\nforged\",\"pid\":42,\"command\":\"make\",\"try_only\":true}}\n";
+    let error = read_line::<Request>(&mut BufReader::new(bad.as_bytes()))
+        .expect_err("a newline in a try ask label is refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
 }
 
 #[test]
@@ -153,6 +176,18 @@ fn each_reply_is_one_json_line() {
         }),
         "{\"queued\":{\"ahead\":2,\"held\":{\"hold\":\"full\",\"max_jobs\":1}}}\n"
     );
+    let busy = Reply::Busy {
+        held: Hold::Full { max_jobs: 1 },
+    };
+    let busy_text = line(&busy);
+    assert_eq!(
+        busy_text,
+        "{\"busy\":{\"held\":{\"hold\":\"full\",\"max_jobs\":1}}}\n"
+    );
+    assert_eq!(
+        read_line::<Reply>(&mut BufReader::new(busy_text.as_bytes())).expect("reads"),
+        Some(busy)
+    );
     let jobs = Reply::Jobs(Jobs {
         max_jobs: 1,
         running: vec![job()],
@@ -164,7 +199,7 @@ fn each_reply_is_one_json_line() {
 
 #[test]
 fn read_line_reads_back_each_line_that_write_line_wrote() {
-    let text = line(&Request::Ask(job()))
+    let text = line(&Request::Ask(Ask::blocking(job())))
         + &line(&Request::Done {
             exit_code: None,
             signal: None,
@@ -172,7 +207,7 @@ fn read_line_reads_back_each_line_that_write_line_wrote() {
     let mut reader = BufReader::new(text.as_bytes());
     assert_eq!(
         read_line::<Request>(&mut reader).expect("the line reads"),
-        Some(Request::Ask(job()))
+        Some(Request::Ask(Ask::blocking(job())))
     );
     assert_eq!(
         read_line::<Request>(&mut reader).expect("the line reads"),
@@ -239,7 +274,7 @@ fn a_jobs_reply_from_an_older_daemon_whose_label_holds_a_newline_lists_the_job_w
 #[test]
 fn a_job_line_whose_label_holds_a_space_and_a_dash_is_read() {
     let text = "{\"ask\":{\"label\":\"api tests - fast\",\"pid\":42,\"command\":\"make\"}}\n";
-    let Some(Request::Ask(job)) =
+    let Some(Request::Ask(Ask { job, .. })) =
         read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("the line reads")
     else {
         panic!("the line is an ask");
@@ -317,10 +352,10 @@ fn a_done_line_that_carries_a_signal_names_it() {
 
 #[test]
 fn a_job_with_a_working_directory_carries_it_and_reads_back_as_itself() {
-    let asked = Request::Ask(Job {
+    let asked = Request::Ask(Ask::blocking(Job {
         cwd: Some("/work/repo".to_owned()),
         ..job()
-    });
+    }));
     let text = line(&asked);
     assert!(text.contains("\"cwd\":\"/work/repo\""), "{text}");
     let read = read_line::<Request>(&mut BufReader::new(text.as_bytes())).expect("reads");

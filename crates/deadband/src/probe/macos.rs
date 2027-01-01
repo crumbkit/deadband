@@ -14,6 +14,7 @@
 
 use std::ffi::CStr;
 use std::io;
+#[cfg(feature = "cli")]
 use std::mem::MaybeUninit;
 
 use super::sysctl::{
@@ -87,6 +88,7 @@ pub(super) fn peer_uid(stream: &std::os::unix::net::UnixStream) -> io::Result<u3
 /// Returns whether this process has `signal` set to ignored, or `None` when
 /// `sigaction` refuses the query, as it does for a number that names no
 /// signal.
+#[cfg(feature = "cli")]
 pub(super) fn signal_ignored(signal: libc::c_int) -> Option<bool> {
     let mut current = MaybeUninit::<libc::sigaction>::zeroed();
     // SAFETY: the new action is null, so sigaction changes nothing and only

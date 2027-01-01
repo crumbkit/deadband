@@ -49,7 +49,7 @@ brew services start deadband
 
 For non-Homebrew installations, save the following launchd user agent at
 `~/Library/LaunchAgents/io.github.crumbkit.deadband.plist` (adjusting
-`ProgramArguments` and `<you>` to match your machine) and load it with
+`ProgramArguments` and `YOU` to match your machine) and load it with
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.crumbkit.deadband.plist`:
 
 ```xml
@@ -63,7 +63,7 @@ For non-Homebrew installations, save the following launchd user agent at
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>60</integer>
-  <key>StandardErrorPath</key><string>/Users/<you>/Library/Logs/deadband.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/deadband.log</string>
 </dict></plist>
 ```
 
@@ -90,6 +90,20 @@ as a shell reports it. When the program is not found, `deadband run` exits
 with 127, and when the program is found but cannot start, it exits with 126,
 as `env` and `timeout` do.
 
+`--try` asks the daemon for a place without waiting:
+
+```sh
+deadband run --try -- cargo nextest run
+```
+
+When headroom allows and no other job waits ahead in the queue, `--try`
+runs the job just like `deadband run`. When the daemon cannot admit the job
+right now, `--try` does not enqueue it, prints one line naming the hold
+reason on standard error, and exits with 75 (`EX_TEMPFAIL`). If the child
+command starts and exits with 75 itself, `deadband run --try` exits with 75
+as well. When no daemon is running or reachable, `--try` fails open and
+starts the job. `--try` conflicts with `--now`.
+
 `--now` starts the job at once, whatever the load, the queue or the free
 disk is:
 
@@ -114,14 +128,22 @@ the job as ended. A signal that `deadband run` inherited as ignored, such as
 SIGHUP under `nohup`, stays ignored and is not passed on.
 
 The daemon samples memory pressure, the 1-minute load average and the free
-space of the disk that holds `$HOME` once a second. It admits a waiting job
+space of the disk that holds `$HOME` once a second. On macOS it reads load,
+memory pressure and swap from the kernel via `getloadavg` and `sysctlbyname`;
+on Linux it reads `/proc/loadavg`, `/proc/pressure/memory` (falling back to
+`MemAvailable`/`MemTotal` in `/proc/meminfo` when PSI is unavailable), swap
+from `/proc/meminfo`, and disk space via `statvfs`. It admits a waiting job
 when all of these hold:
 
 - Fewer than `--max-jobs` jobs run. The default for `--max-jobs` is a
   quarter of the logical cores, rounded up, and at least 1, so a machine
   with 14 cores runs 4 jobs at once.
 - The disk has at least 20 GiB free, and its free space is at least 3% of
-  the disk.
+  the disk. On disks of at least 200 GiB, concurrent jobs also step down
+  smoothly before the critical floor: under 35 GiB caps at 1 job, under
+  50 GiB caps at 2 jobs, under 65 GiB caps at 3 jobs, and 65 GiB or more
+  allows full `--max-jobs`. Smaller disks enforce the 20 GiB / 3% critical
+  floor without graduated caps.
 - Memory pressure is normal.
 - The 1-minute load average, plus the threads of each running job that
   started in the last 60 seconds, is below the number of logical cores.
@@ -216,7 +238,9 @@ when the operating system refuses a thread.
 ## Embedding deadband in a program
 
 A Rust program that links the `deadband` library with
-`default-features = false` can ask for admission without the command line:
+`default-features = false` drops the `cli` and `tui` features (and all
+`crumbkit`, `clap`, `schemars`, `signal-hook` and `ratatui` dependencies)
+and asks for admission through `admit`, `admit_try` or `start_now`:
 
 ```rust,ignore
 use deadband::admission::{Asked, admit};

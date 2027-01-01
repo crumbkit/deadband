@@ -29,7 +29,9 @@ pub use self::setup::{CompletionCommand, SKILL};
 pub use self::status::{STATUS, ShownJob, Status};
 #[cfg(feature = "tui")]
 pub use self::tool::EXIT_TOP;
-pub use self::tool::{EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, TOOL};
+pub use self::tool::{
+    EXIT_BUSY, EXIT_DAEMON, EXIT_MACHINE, EXIT_NOT_FOUND, EXIT_NOT_STARTED, TOOL,
+};
 
 crumbkit_skills::skills_command!(
     /// The commands of `deadband skills`, which install, check and print
@@ -64,9 +66,10 @@ pub enum Command {
     /// Wait until the daemon admits a job, then run it.
     ///
     /// `run` exits with the job's exit status, or with 128 plus the signal's
-    /// number when a signal ended the job. It exits with 127 when the
-    /// program is not found and with 126 when it is found but cannot start,
-    /// as `env` and `timeout` do.
+    /// number when a signal ended the job. With `--try`, it exits with 75
+    /// (`EX_TEMPFAIL`) without waiting when the daemon cannot admit the job
+    /// right now. It exits with 127 when the program is not found and with
+    /// 126 when it is found but cannot start, as `env` and `timeout` do.
     Run(RunArgs),
     /// Run the daemon that admits jobs, in the foreground.
     ///
@@ -114,6 +117,11 @@ pub struct RunArgs {
     /// free disk. The daemon still counts the job as running.
     #[arg(long)]
     pub now: bool,
+
+    /// Fail immediately with exit code 75 (`EX_TEMPFAIL`) instead of waiting
+    /// when the daemon cannot admit the job right now.
+    #[arg(long = "try", conflicts_with = "now")]
+    pub try_only: bool,
 
     /// The command to run, after `--`.
     #[arg(last = true, required = true, value_name = "COMMAND")]

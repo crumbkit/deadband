@@ -6,8 +6,36 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Lean `default-features = false` library seam: gated the `deadband` binary,
+  daemon and CLI dependencies (`clap`, `crumbkit*`, `schemars`, `signal-hook`)
+  behind the new default-on `cli` feature so embedding crates pull only the
+  admission client, protocol, socket, environment, probe and throttle modules.
+- Non-blocking `deadband run --try` (conflicts with `--now`): returns exit
+  code 75 (`EX_TEMPFAIL`) with a one-line hold reason on standard error
+  instead of queueing when the daemon cannot admit the job right now, and
+  fails open when no daemon is reachable. Added wire-compatible `try_only`
+  on `Request::Ask`, `Reply::Busy`, `Queue::try_start`, `client::ask_try`,
+  and `admission::admit_try`.
+- Graduated disk headroom (`admit::disk_slot_cap`): above the 20 GiB / 3%
+  critical floor, disks of at least 200 GiB smoothly cap concurrent jobs at
+  1 (`< 35 GiB`), 2 (`< 50 GiB`), and 3 (`< 65 GiB`) slots before reaching
+  the critical hold, reporting the cap in `Hold::Disk`. Smaller disks
+  enforce only the critical floor.
+- Linux `/proc` probe (`probe/linux.rs`): reads 1-minute load from
+  `/proc/loadavg`, memory pressure from `/proc/pressure/memory` (falling
+  back to `MemAvailable`/`MemTotal` in `/proc/meminfo`), swap usage from
+  `/proc/meminfo`, and disk space via `statvfs`, with cross-platform parser
+  unit tests.
+
 ### Changed
 
+- `default-features = false` now moves `daemon`, `serve`, `cli`, `job`, and
+  `name` behind the `cli` feature; consumers whose tests spawn an in-process
+  daemon can enable `cli` in `[dev-dependencies]`. `Request::Ask` now wraps
+  `Ask` (`job` + `try_only`) instead of `Job` directly while keeping the
+  blocking wire JSON unchanged.
 - Restart the running daemon (`brew services restart deadband`) after
   upgrading. `Request::Now` accepts the older `"seat"` wire tag so older
   clients are still counted without retrying.

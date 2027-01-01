@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+#[cfg(feature = "cli")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,8 @@ use super::{DISK_CRITICAL_BYTES, DISK_CRITICAL_PERCENT, GIB};
 use crate::probe::Pressure;
 
 /// Why a waiting job does not start yet.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(JsonSchema))]
 #[serde(tag = "hold", rename_all = "snake_case")]
 pub enum Hold {
     /// The most jobs run already.
@@ -18,12 +20,17 @@ pub enum Hold {
         /// The most jobs that run at once.
         max_jobs: usize,
     },
-    /// The disk is critically short of free space.
+    /// The disk is critically short of free space, or low enough that
+    /// graduated headroom caps concurrent jobs below `max_jobs`.
     Disk {
         /// The disk's free bytes.
         free_bytes: u64,
         /// The disk's total bytes.
         total_bytes: u64,
+        /// The graduated slot cap when free space is above the critical floor
+        /// but still limits concurrent jobs, or `None` at the critical floor.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cap: Option<usize>,
     },
     /// Memory pressure is above normal.
     Memory {
@@ -55,12 +62,23 @@ impl fmt::Display for Hold {
             Self::Disk {
                 free_bytes,
                 total_bytes,
+                cap: None,
             } => write!(
                 f,
                 "free disk is {} GiB, {}% of the disk, under {} GiB or {DISK_CRITICAL_PERCENT}%",
                 free_bytes / GIB,
                 percent(*free_bytes, *total_bytes),
                 DISK_CRITICAL_BYTES / GIB
+            ),
+            Self::Disk {
+                free_bytes,
+                total_bytes,
+                cap: Some(cap),
+            } => write!(
+                f,
+                "free disk is {} GiB, {}% of the disk, capping concurrent jobs at {cap}",
+                free_bytes / GIB,
+                percent(*free_bytes, *total_bytes)
             ),
             Self::Memory { pressure } => write!(f, "memory pressure is {pressure}"),
             Self::Load { projected, cores } => write!(

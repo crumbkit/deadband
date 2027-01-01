@@ -7,7 +7,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::Color;
 
 use super::{AMBER, LINE, RED, TEAL, TEXT, VIOLET, bold, fg, put};
-use crate::admit::{GIB, disk_critical};
+use crate::admit::{GIB, disk_slot_cap};
 use crate::tui::model::{Gate, Model, WINDOW};
 
 /// The graph's height in lines.
@@ -128,7 +128,11 @@ fn disk(buffer: &mut Buffer, model: &Model, y: u16) {
         put(buffer, 8, y, "-", bold(super::HI));
         return;
     };
-    let color = if disk_critical(&disk) { RED } else { super::HI };
+    let color = match disk_slot_cap(&disk) {
+        Some(0) => RED,
+        Some(_) => AMBER,
+        None => super::HI,
+    };
     let free = format!("{} GiB", disk.free_bytes / GIB);
     put(buffer, 8, y, &free, bold(color));
 }

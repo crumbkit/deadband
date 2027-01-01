@@ -3,9 +3,11 @@
 deadband keeps a busy machine usable while many heavy jobs, such as builds
 and test runs, compete for it. Each heavy job asks deadband before it
 starts. deadband admits the job in FIFO order when the machine has CPU,
-memory and disk headroom and holds it in a queue when it does not. Each job
-runs at nice 5 with a bounded share of the cores, and `--now` starts a job
-without waiting while the daemon still counts it.
+memory and disk headroom (on both macOS and Linux) and holds it in a queue
+when it does not, stepping down concurrent jobs smoothly as free disk space
+drops. Each job runs at nice 5 with a bounded share of the cores; `--try`
+exits 75 without waiting when busy, and `--now` starts a job without waiting
+while the daemon still counts it.
 
 On macOS, install and start the daemon at login with Homebrew:
 

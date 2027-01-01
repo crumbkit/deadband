@@ -29,6 +29,16 @@ pub const DISK_CRITICAL_BYTES: u64 = 20 * GIB;
 /// the disk.
 pub const DISK_CRITICAL_PERCENT: u64 = 3;
 
+/// The smallest total disk size, in bytes, at which graduated absolute-GiB
+/// slot caps apply. Smaller disks still enforce the critical floor without
+/// throttling slots above it.
+pub const DISK_GRADUATED_MIN_TOTAL_BYTES: u64 = 200 * GIB;
+
+/// Graduated free-space tiers on disks of at least
+/// [`DISK_GRADUATED_MIN_TOTAL_BYTES`]: each `(below_bytes, cap)` caps
+/// concurrent jobs at `cap` while free space is below `below_bytes`.
+pub const DISK_HEADROOM_TIERS: [(u64, usize); 3] = [(35 * GIB, 1), (50 * GIB, 2), (65 * GIB, 3)];
+
 /// How long a started job counts towards the load. The 1-minute load
 /// average takes about this long to show a new job, so until then the rule
 /// adds the job's threads to the load it reads.
@@ -65,6 +75,15 @@ impl Limits {
     }
 }
 
+/// Returns the default maximum number of jobs: a quarter of the logical
+/// cores that `cores` gives, rounded up, and at least 1. With 14 cores it
+/// is 4 jobs of 3 threads each.
+#[must_use]
+pub fn default_max_jobs(cores: Option<NonZeroUsize>) -> NonZeroUsize {
+    let quarter = cores.map_or(1, |cores| cores.get().div_ceil(4));
+    NonZeroUsize::new(quarter).unwrap_or(NonZeroUsize::MIN)
+}
+
 /// The running jobs that the rule weighs for one waiting job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Running {
@@ -81,12 +100,15 @@ pub struct Running {
 ///
 /// A job waits while `max_jobs` jobs run, even when the probe failed. A job
 /// waits while free disk is under [`DISK_CRITICAL_BYTES`] or
-/// [`DISK_CRITICAL_PERCENT`], even when nothing runs. Otherwise a job starts
-/// when nothing runs, so one job never waits forever, and when the probe
-/// failed, so a broken probe never holds work back. Past that, a job waits
-/// while memory pressure is above normal, or while the load plus the threads
-/// of the jobs started in the last [`RECENT`] reaches the cores. An
-/// unreadable disk or an unknown core count holds nothing.
+/// [`DISK_CRITICAL_PERCENT`], even when nothing runs. On disks of at least
+/// [`DISK_GRADUATED_MIN_TOTAL_BYTES`], free space below the tiers of
+/// [`DISK_HEADROOM_TIERS`] caps concurrent jobs smoothly before hitting the
+/// critical floor. Otherwise a job starts when nothing runs, so one job
+/// never waits forever, and when the probe failed, so a broken probe never
+/// holds work back. Past that, a job waits while memory pressure is above
+/// normal, or while the load plus the threads of the jobs started in the
+/// last [`RECENT`] reaches the cores. An unreadable disk or an unknown core
+/// count holds nothing.
 ///
 /// # Errors
 ///
@@ -97,11 +119,13 @@ pub fn admits(reading: Option<&Reading>, running: &Running, limits: &Limits) -> 
         return Err(Hold::Full { max_jobs });
     }
     if let Some(disk) = reading.and_then(|reading| reading.disk)
-        && disk_critical(&disk)
+        && let Some(cap) = disk_slot_cap(&disk)
+        && (cap == 0 || running.all >= cap)
     {
         return Err(Hold::Disk {
             free_bytes: disk.free_bytes,
             total_bytes: disk.total_bytes,
+            cap: (cap > 0).then_some(cap),
         });
     }
     let Some(reading) = reading.filter(|_| running.all > 0) else {
@@ -131,11 +155,38 @@ pub fn admits(reading: Option<&Reading>, running: &Running, limits: &Limits) -> 
     Ok(())
 }
 
-/// Reports whether `disk` has less free space than
-/// [`DISK_CRITICAL_BYTES`] or [`DISK_CRITICAL_PERCENT`] of the disk.
+/// Reports whether `disk` is critically short of free space: below
+/// [`DISK_CRITICAL_BYTES`] on disks of at least [`DISK_CRITICAL_BYTES`], or
+/// below [`DISK_CRITICAL_PERCENT`] of the disk. Returns `false` for a
+/// filesystem reporting zero total bytes.
 #[must_use]
 pub fn disk_critical(disk: &Disk) -> bool {
-    disk.free_bytes < DISK_CRITICAL_BYTES || disk.free_percent() < DISK_CRITICAL_PERCENT
+    if disk.total_bytes == 0 {
+        return false;
+    }
+    let under_bytes =
+        disk.total_bytes >= DISK_CRITICAL_BYTES && disk.free_bytes < DISK_CRITICAL_BYTES;
+    under_bytes || disk.free_percent() < DISK_CRITICAL_PERCENT
+}
+
+/// Returns the maximum concurrent jobs `disk` allows, or `None` when it
+/// imposes no cap below `max_jobs`: `Some(0)` when [`disk_critical`] holds,
+/// stepped down across [`DISK_HEADROOM_TIERS`] on disks of at least
+/// [`DISK_GRADUATED_MIN_TOTAL_BYTES`], and `None` otherwise.
+#[must_use]
+pub fn disk_slot_cap(disk: &Disk) -> Option<usize> {
+    if disk_critical(disk) {
+        return Some(0);
+    }
+    if disk.total_bytes < DISK_GRADUATED_MIN_TOTAL_BYTES {
+        return None;
+    }
+    for (threshold, cap) in DISK_HEADROOM_TIERS {
+        if disk.free_bytes < threshold {
+            return Some(cap);
+        }
+    }
+    None
 }
 
 /// The waiting jobs in the order they arrived, and the running jobs.
@@ -199,6 +250,58 @@ impl<J> Queue<J> {
         id
     }
 
+    /// Returns the running job count and recent thread sum at `now`.
+    fn running_state(&self, now: Instant) -> Running {
+        let recent_threads = self
+            .running
+            .iter()
+            .filter(|each| now.saturating_duration_since(each.at) < RECENT)
+            .map(|each| each.threads.get())
+            .sum();
+        Running {
+            all: self.running.len(),
+            recent_threads,
+        }
+    }
+
+    /// Starts `job` immediately at `now` when no job waits ahead of it and
+    /// [`admits`] allows one more job, returning its number and threads.
+    /// Otherwise leaves the queue unchanged and returns why it could not
+    /// start.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`Hold`] that kept `job` from starting.
+    pub fn try_start(
+        &mut self,
+        job: J,
+        reading: Option<&Reading>,
+        limits: &Limits,
+        now: Instant,
+    ) -> Result<(JobId, Threads), Hold> {
+        let running = self.running_state(now);
+        if !self.waiting.is_empty() {
+            let hold = self.held.unwrap_or_else(|| {
+                admits(reading, &running, limits)
+                    .err()
+                    .unwrap_or(Hold::Full {
+                        max_jobs: limits.max_jobs.get(),
+                    })
+            });
+            return Err(hold);
+        }
+        admits(reading, &running, limits)?;
+        let id = self.next.take();
+        let threads = limits.parallelism();
+        self.running.push(Started {
+            id,
+            job,
+            at: now,
+            threads,
+        });
+        Ok((id, threads))
+    }
+
     /// Starts waiting jobs in arrival order while [`admits`] lets one more
     /// start at `now`, and returns the number of each job it started with
     /// its threads.
@@ -211,16 +314,7 @@ impl<J> Queue<J> {
         self.held = None;
         let mut started = Vec::new();
         while !self.waiting.is_empty() {
-            let recent_threads = self
-                .running
-                .iter()
-                .filter(|each| now.saturating_duration_since(each.at) < RECENT)
-                .map(|each| each.threads.get())
-                .sum();
-            let running = Running {
-                all: self.running.len(),
-                recent_threads,
-            };
+            let running = self.running_state(now);
             if let Err(hold) = admits(reading, &running, limits) {
                 self.held = Some(hold);
                 break;

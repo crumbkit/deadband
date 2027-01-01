@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use rustix::process::getuid;
 
-use crate::daemon::DirectoryFault;
+use crate::admit::Hold;
 use crate::protocol::{Jobs, Reply, Request, Timeline, read_line, write_line};
+use crate::socket::DirectoryFault;
 
 mod ask;
 mod peer;
@@ -27,7 +28,7 @@ mod tests;
 #[cfg(test)]
 use self::ask::ask_checked;
 pub(crate) use self::ask::start;
-pub use self::ask::{Lease, ask};
+pub use self::ask::{Lease, ask, ask_try};
 pub(crate) use self::peer::peer_uid;
 
 /// Reads the uid of the user who owns the process on the other end of a
@@ -45,6 +46,18 @@ pub enum Admission {
     /// The daemon granted the job. The job counts as running until the
     /// lease ends.
     Granted(Lease),
+    /// The daemon could not be asked, so the job starts at once.
+    Open(Unasked),
+}
+
+/// The daemon's answer to a non-blocking request to start a job (`--try`).
+#[derive(Debug)]
+pub enum TryAdmission {
+    /// The daemon granted the job. The job counts as running until the
+    /// lease ends.
+    Granted(Lease),
+    /// The daemon could not start the job right now, so it did not queue it.
+    Busy(Option<Hold>),
     /// The daemon could not be asked, so the job starts at once.
     Open(Unasked),
 }

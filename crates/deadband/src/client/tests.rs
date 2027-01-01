@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use super::{Admission, Unasked, ask, jobs, reply, timeline};
 use crate::admit::{Hold, Threads};
-use crate::protocol::{Ago, Job, Jobs, Label, Reply, Request, Timeline, read_line, write_line};
+use crate::protocol::{
+    Ago, Ask, Job, Jobs, Label, Reply, Request, Timeline, read_line, write_line,
+};
 use crate::testing::{TestSocket, socket_path};
 
 mod peer;
@@ -132,7 +134,7 @@ fn ask_starts_the_job_when_the_daemon_closes_the_connection_while_it_waits() {
     });
     assert_eq!(
         received.recv().expect("the ask arrives"),
-        Request::Ask(job())
+        Request::Ask(Ask::blocking(job()))
     );
     assert_eq!(queued, Some((2, Some(held))));
     assert!(
@@ -175,7 +177,7 @@ fn ask_returns_a_lease_when_the_daemon_grants_the_job_after_it_waits() {
     lease.end(Some(4));
     assert_eq!(
         received.recv().expect("the ask arrives"),
-        Request::Ask(job())
+        Request::Ask(Ask::blocking(job()))
     );
     assert_eq!(
         received.recv().expect("the end arrives"),
@@ -355,7 +357,7 @@ fn a_dropped_lease_closes_its_connection() {
     let (mut stream, _) = listener.accept().expect("the client connects");
     let mut reader = BufReader::new(stream.try_clone().expect("the stream clones"));
     let first: Request = read_line(&mut reader).expect("reads").expect("a request");
-    assert_eq!(first, Request::Ask(job()));
+    assert_eq!(first, Request::Ask(Ask::blocking(job())));
     write_line(
         &mut stream,
         &Reply::Granted {

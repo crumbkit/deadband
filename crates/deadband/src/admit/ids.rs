@@ -21,7 +21,7 @@ impl JobId {
     }
 
     /// Returns the number `number`, which a test expects the queue to give.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "cli"))]
     pub(crate) const fn new(number: u64) -> Self {
         Self(number)
     }
