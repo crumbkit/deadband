@@ -81,8 +81,8 @@ impl Probe for Trees {
 
     fn tree(&self, root: u32) -> Result<Vec<ProcessUse>, TreeUnreadable> {
         let reads = self.reads.fetch_add(1, Ordering::SeqCst);
-        let begun = crumbkit_clock::now();
-        while crumbkit_clock::since(begun) < self.slow {
+        let begun = std::time::Instant::now();
+        while begun.elapsed() < self.slow {
             thread::yield_now();
         }
         let seconds = match self.mode.load(Ordering::SeqCst) {
@@ -179,16 +179,13 @@ fn ask(path: &Path, job: Job) -> Client {
 
 /// Asks the daemon until `done` accepts its jobs.
 fn jobs_until(path: &Path, done: impl Fn(&Jobs) -> bool) -> Jobs {
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     loop {
         let answer = jobs(path);
         if done(&answer) {
             return answer;
         }
-        assert!(
-            crumbkit_clock::since(begun) < REPLY_WITHIN,
-            "last answer: {answer:?}"
-        );
+        assert!(begun.elapsed() < REPLY_WITHIN, "last answer: {answer:?}");
     }
 }
 
@@ -196,11 +193,11 @@ fn jobs_until(path: &Path, done: impl Fn(&Jobs) -> bool) -> Jobs {
 /// that expects nothing has given the thread time to do something.
 fn after_reads(probe: &Trees, path: &Path, reads: usize) {
     let target = probe.reads() + reads;
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     while probe.reads() < target {
         let _ = jobs(path);
         assert!(
-            crumbkit_clock::since(begun) < REPLY_WITHIN,
+            begun.elapsed() < REPLY_WITHIN,
             "the watch thread stopped reading"
         );
     }
@@ -421,17 +418,17 @@ fn a_slow_tree_read_holds_up_no_admission() {
     let (path, _log) = start(&probe, Options::default());
     let _first = ask(&path, watched("slow", ROOT));
     let target = probe.reads() + 1;
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     while probe.reads() < target {
         let _ = jobs(&path);
-        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN);
+        assert!(begun.elapsed() < REPLY_WITHIN);
     }
-    let asked = crumbkit_clock::now();
+    let asked = std::time::Instant::now();
     let _second = ask(&path, job("second"));
     assert!(
-        crumbkit_clock::since(asked) < Duration::from_millis(200),
+        asked.elapsed() < Duration::from_millis(200),
         "{:?}",
-        crumbkit_clock::since(asked)
+        asked.elapsed()
     );
 }
 
@@ -449,13 +446,13 @@ fn on_stuck_reads_the_job_as_json_and_runs_once() {
     )));
     let (path, _log) = start(&probe, options);
     let _client = ask(&path, watched("hooked", ROOT));
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     let text = loop {
         let text = crate::files::read_to_string(&file).unwrap_or_default();
         if text.ends_with('\n') {
             break text;
         }
-        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN);
+        assert!(begun.elapsed() < REPLY_WITHIN);
         let _ = jobs(&path);
     };
     after_reads(&probe, &path, 20);
@@ -476,10 +473,10 @@ fn a_failing_on_stuck_is_one_log_line_and_detection_goes_on() {
     options.stuck.on_stuck = Some(sh("exit 9"));
     let (path, log) = start(&probe, options);
     let _client = ask(&path, watched("hook-fails", ROOT));
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     while !log_text(&log).contains("the on_stuck command failed") {
         let _ = jobs(&path);
-        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN);
+        assert!(begun.elapsed() < REPLY_WITHIN);
     }
     assert_eq!(jobs(&path).stuck.len(), 1);
 }
@@ -500,14 +497,10 @@ fn an_on_stuck_command_that_cannot_start_is_named_in_the_log_when_a_job_becomes_
     options.stuck.on_stuck = Some(CommandLine::of(&["/nonexistent/notify"]));
     let (path, log) = start(&probe, options);
     let _client = ask(&path, watched("hook-missing", ROOT));
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     while !log_text(&log).contains("the on_stuck command /nonexistent/notify could not start") {
         let _ = jobs(&path);
-        assert!(
-            crumbkit_clock::since(begun) < REPLY_WITHIN,
-            "{}",
-            log_text(&log)
-        );
+        assert!(begun.elapsed() < REPLY_WITHIN, "{}", log_text(&log));
     }
 }
 
@@ -523,24 +516,21 @@ fn an_on_stuck_command_still_running_when_the_daemon_stops_serving_is_stopped_wi
     )));
     let (path, _log, ends) = start_ending(&probe, options);
     let _client = ask(&path, watched("left-running", ROOT));
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     let pid = loop {
         let text = crate::files::read_to_string(&file).unwrap_or_default();
         if let Some(pid) = text.trim().parse().ok().and_then(Pid::from_raw) {
             break pid;
         }
-        assert!(
-            crumbkit_clock::since(begun) < REPLY_WITHIN,
-            "the on_stuck command ran"
-        );
+        assert!(begun.elapsed() < REPLY_WITHIN, "the on_stuck command ran");
         let _ = jobs(&path);
     };
     std::fs::remove_file(&*path).expect("the socket file is removed");
     ends.recv_timeout(REPLY_WITHIN)
         .expect("the daemon stops serving");
     // The sleep's new parent reaps it once the daemon has killed it.
-    let gone = crumbkit_clock::now() + Duration::from_secs(5);
-    while test_kill_process(pid).is_ok() && crumbkit_clock::now() < gone {
+    let gone = std::time::Instant::now() + Duration::from_secs(5);
+    while test_kill_process(pid).is_ok() && std::time::Instant::now() < gone {
         thread::yield_now();
     }
     let survived = test_kill_process(pid).is_ok();
@@ -577,13 +567,13 @@ fn the_timeline_keeps_a_stuck_period_after_the_job_ends() {
         signal: None,
         usage: None,
     });
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     let row = loop {
         let row = timeline(&path).jobs.remove(0);
         if matches!(row.state, JobState::Finished { .. }) {
             break row;
         }
-        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN);
+        assert!(begun.elapsed() < REPLY_WITHIN);
     };
     assert!(matches!(
         row.state,

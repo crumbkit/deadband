@@ -79,7 +79,7 @@ pub(super) fn age(shared: &Shared, stopped: &Receiver<()>, log: &Log, ending: En
             return ending.poisoned();
         };
         let mut replies = Replies::default();
-        let stale = state.stale(crumbkit_clock::now());
+        let stale = state.stale(std::time::Instant::now());
         let first_stale = stale && !state.stale_noted;
         if stale {
             state.stale_noted = true;

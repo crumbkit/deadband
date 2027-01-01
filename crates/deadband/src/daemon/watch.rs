@@ -242,7 +242,7 @@ impl<P: Probe> Watcher<P> {
         }
         let (readings, failure) = self.read_trees(&roots);
         self.note_trees(failure.as_ref());
-        let now = crumbkit_clock::now();
+        let now = std::time::Instant::now();
         let (noticed, any_stuck) = {
             let mut state = lock(&self.shared)?;
             state.stuck.unreadable = failure.is_some();

@@ -143,9 +143,9 @@ mod tree {
             .spawn()
             .expect("sh starts");
         let root = child.id();
-        let deadline = crumbkit_clock::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let mut tree = System.tree(root).expect("the tree reads");
-        while tree.len() < 2 && crumbkit_clock::now() < deadline {
+        while tree.len() < 2 && std::time::Instant::now() < deadline {
             std::thread::yield_now();
             tree = System.tree(root).expect("the tree reads");
         }

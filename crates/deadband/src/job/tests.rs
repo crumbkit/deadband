@@ -101,8 +101,8 @@ mod forwarding {
     /// Sends `signal` to this process once `ready` exists, from a thread.
     fn send_when_ready(ready: PathBuf, signal: Signal) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || {
-            let deadline = crumbkit_clock::now() + Duration::from_secs(20);
-            while !ready.exists() && crumbkit_clock::now() < deadline {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !ready.exists() && std::time::Instant::now() < deadline {
                 std::thread::yield_now();
             }
             let _ = kill_process(getpid(), signal);
@@ -120,12 +120,12 @@ mod forwarding {
         let ready = ready_file("end");
         let sender = send_when_ready(ready.clone(), Signal::ALARM);
         let script = format!("touch {}; exec sleep 30", ready.display());
-        let started = crumbkit_clock::now();
+        let started = std::time::Instant::now();
         let status =
             run_forwarding(&words(&["sh", "-c", &script]), &[], &[ALRM]).expect("sh starts");
         sender.join().expect("sender ends");
         assert_eq!(i32::from(exit_code(status)), 128 + ALRM);
-        assert!(crumbkit_clock::since(started) < Duration::from_secs(20));
+        assert!(started.elapsed() < Duration::from_secs(20));
         let _ = std::fs::remove_file(ready);
     }
 
@@ -376,7 +376,7 @@ mod on_stuck {
     fn an_on_stuck_command_that_leaves_a_process_running_has_it_stopped_when_it_exits() {
         let background = Background::new();
         let script = format!("sleep 600 & echo $! >'{}'; exit 0", background.0.display());
-        let started = crumbkit_clock::now();
+        let started = std::time::Instant::now();
         let ended = run(
             &sh(&script),
             Vec::new(),
@@ -386,14 +386,14 @@ mod on_stuck {
         );
         assert_eq!(ended.expect("sh starts"), Ended::Exited(Some(0)));
         assert!(
-            crumbkit_clock::since(started) < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(5),
             "{:?}",
-            crumbkit_clock::since(started)
+            started.elapsed()
         );
         let pid = background.pid().expect("the command wrote its sleep's pid");
         // The sleep's new parent reaps it once crumbkit has killed it.
-        let gone = crumbkit_clock::now() + Duration::from_secs(5);
-        while test_kill_process(pid).is_ok() && crumbkit_clock::now() < gone {
+        let gone = std::time::Instant::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && std::time::Instant::now() < gone {
             std::thread::yield_now();
         }
         assert!(
@@ -427,8 +427,8 @@ mod on_stuck {
         );
         assert_eq!(ended.expect("sh starts"), Ended::Stopped);
         let pid = background.pid().expect("the command wrote its sleep's pid");
-        let gone = crumbkit_clock::now() + Duration::from_secs(5);
-        while test_kill_process(pid).is_ok() && crumbkit_clock::now() < gone {
+        let gone = std::time::Instant::now() + Duration::from_secs(5);
+        while test_kill_process(pid).is_ok() && std::time::Instant::now() < gone {
             std::thread::yield_now();
         }
         assert!(

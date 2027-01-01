@@ -1025,7 +1025,7 @@ fn the_counts_line_of_a_dry_run_says_what_would_happen() {
 /// and returns the lock, which holds until it drops.
 fn hold_lock(home: &Path) -> crumbkit_durable::PathLock {
     std::fs::create_dir_all(state_dir(home)).expect("the state directory is made");
-    crumbkit_durable::PathLock::acquire(&state_dir(home).join(LOCK_FILE), crumbkit_clock::now())
+    crumbkit_durable::PathLock::acquire(&state_dir(home).join(LOCK_FILE), std::time::Instant::now())
         .expect("the lock is free")
 }
 
@@ -1116,7 +1116,7 @@ fn a_service_command_waits_for_the_lock_and_takes_it_once_the_holder_finishes() 
     let mut held = Some(hold_lock(&home));
     let mut waited = 0;
 
-    let lock = hold(&state_dir(&home), crumbkit_clock::now, || {
+    let lock = hold(&state_dir(&home), std::time::Instant::now, || {
         waited += 1;
         if waited == 3 {
             held = None;
@@ -1137,7 +1137,7 @@ fn a_service_command_makes_an_open_state_directory_private() {
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755))
         .expect("the mode changes");
 
-    let lock = hold(&state, crumbkit_clock::now, || {});
+    let lock = hold(&state, std::time::Instant::now, || {});
 
     assert!(lock.is_ok(), "{lock:?}");
     let mode = std::fs::metadata(&state)

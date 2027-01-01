@@ -260,7 +260,7 @@ pub(super) fn start_reclaim(
             &log,
             &mut |reclaimed| {
                 if let Ok(mut state) = lock(&shared) {
-                    state.reclaims.ended(&reclaimed, crumbkit_clock::now());
+                    state.reclaims.ended(&reclaimed, std::time::Instant::now());
                     state.reclaimed = Some(reclaimed);
                 }
             },
@@ -271,7 +271,7 @@ pub(super) fn start_reclaim(
             },
         );
         if let Ok(mut state) = lock(&shared) {
-            state.watch.ended(freed, crumbkit_clock::now());
+            state.watch.ended(freed, std::time::Instant::now());
             state.reclaims.finish();
         }
     });

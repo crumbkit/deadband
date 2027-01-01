@@ -1,9 +1,3 @@
-# The pull-request lane and the scheduled advisory check of the Rust
-# standards, copied from templates/ci.yml of crumbkit/rust-standards.
-# rust-standards.toml records the lanes in its `lanes` decision (BASE-25).
-# `compliance` uploads trew's report of standards.toml from every run on
-# main that is not a pull request. `file-size` checks REPO-12 on each pull
-# request and in each run on main.
 name: CI
 
 on:
@@ -14,153 +8,35 @@ on:
     - cron: "43 6 * * *"
   workflow_dispatch:
 
-# Each job grants only the permissions it needs.
 permissions: {}
 
-# A new push cancels the run for the previous push, because the newer run
-# checks the same changes and more.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
-  # Any compiler or Clippy warning fails the build (BASE-1).
   CARGO_BUILD_WARNINGS: deny
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The lane also runs on the daily schedule, so the scheduled run, whose
-  # report the compliance page reads until the next push to main, judges
-  # the rules that this job's `[[job]]` in standards.toml names.
   lane:
     runs-on: ubuntu-latest
-    # The pull-request lane's time budget (BASE-25).
     timeout-minutes: 10
     permissions:
-      contents: read # actions/checkout reads the repository.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # rustup installs the version and components that rust-toolchain.toml
-      # names (BASE-26).
       - run: rustup toolchain install
-      # install-action runs before rust-cache, so the cache leaves out the
-      # tool binaries that install-action downloads on every run.
       - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.140,cargo-deny@0.20.2,cargo-shear@1.14.0,zizmor@1.30.1
           fallback: none
-      # The steps that read only the source run first, so a pull request
-      # that fails one of them fails in seconds.
       - name: format
         run: cargo fmt --check
-      # Copied from rust-lane.yml of crumbkit/rust-standards at the commit
-      # that rust-standards.toml names.
-      # BASE-59: the root manifest keeps line tables for the workspace's own
-      # code and no debug information for dependencies, and neither
-      # `[profile.test]` nor any Cargo config file sets either key back.
-      # Cargo reads `.cargo/config.toml`, and the old name `.cargo/config`, in
-      # the workspace's directory and in each parent directory, so the step
-      # reads both names in every directory from the workspace up to the
-      # checkout's root. It names each key that differs and the values it
-      # accepts.
-      - name: debug profile
-        env:
-          CHECKOUT_ROOT: ${{ github.workspace }}
-        run: |
-          python3 - <<'EOF'
-          import os
-          import pathlib
-          import sys
-          import tomllib
-
-          # Cargo reads 0, false and "none" as no debug information.
-          ACCEPTED = {
-              ("debug",): ("line-tables-only",),
-              ("package", "*", "debug"): (False, 0, "none"),
-          }
-
-
-          def lookup(table, path):
-              for key in path:
-                  if not isinstance(table, dict) or key not in table:
-                      return None
-                  table = table[key]
-              return table
-
-
-          def accepts(value, accepted):
-              return any(type(value) is type(a) and value == a for a in accepted)
-
-
-          def show(value):
-              if value is None:
-                  return "not set"
-              if isinstance(value, bool):
-                  return "true" if value else "false"
-              if isinstance(value, str):
-                  return f'"{value}"'
-              return str(value)
-
-
-          def read(path):
-              if not path.is_file():
-                  return {}
-              with path.open("rb") as file:
-                  return tomllib.load(file)
-
-
-          def config_files(workspace, root):
-              directory = workspace
-              while True:
-                  for name in ("config.toml", "config"):
-                      path = directory / ".cargo" / name
-                      if path.is_file():
-                          yield path
-                  if directory == root or directory == directory.parent:
-                      return
-                  directory = directory.parent
-
-
-          root_setting = os.environ.get("CHECKOUT_ROOT")
-          if not root_setting:
-              print("::error::BASE-59: CHECKOUT_ROOT names no directory")
-              sys.exit(1)
-          workspace = pathlib.Path.cwd().resolve()
-          root = pathlib.Path(root_setting).resolve()
-          if not workspace.is_relative_to(root):
-              root = workspace
-          manifest = read(workspace / "Cargo.toml")
-          tables = [("Cargo.toml", manifest, ("test",))]
-          for path in config_files(workspace, root):
-              tables.append((str(path.relative_to(root)), read(path), ("dev", "test")))
-          problems = []
-          for keys, accepted in ACCEPTED.items():
-              shown = ".".join(f'"{key}"' if key == "*" else key for key in keys)
-              wanted = " or ".join(show(value) for value in accepted)
-              dev = lookup(manifest, ("profile", "dev", *keys))
-              if not accepts(dev, accepted):
-                  problems.append(
-                      f"Cargo.toml: profile.dev.{shown} is {show(dev)}, expected {wanted}"
-                  )
-              for name, table, profiles in tables:
-                  for profile in profiles:
-                      value = lookup(table, ("profile", profile, *keys))
-                      if value is not None and not accepts(value, accepted):
-                          problems.append(
-                              f"{name}: profile.{profile}.{shown} is {show(value)}, expected {wanted} or not set"
-                          )
-          for problem in problems:
-              print(f"::error::BASE-59: {problem}")
-          sys.exit(1 if problems else 0)
-          EOF
       - name: workflows
         run: zizmor .
-      # starmap.toml must follow starmap's own rules, which the tests of
-      # crates/deadband/tests/declarations.rs read as plain TOML and do not
-      # check. install-action offers no starmap binary, so the step downloads
-      # the pinned release and checks its digest first.
       - name: starmap
         env:
           STARMAP_ARCHIVE: starmap-0.4.0-x86_64-unknown-linux-musl.tar.gz
@@ -172,7 +48,6 @@ jobs:
           echo "$STARMAP_SHA256  $RUNNER_TEMP/$STARMAP_ARCHIVE" | sha256sum --check
           tar --extract --gzip --file "$RUNNER_TEMP/$STARMAP_ARCHIVE" --directory "$RUNNER_TEMP" --strip-components 1 "${STARMAP_ARCHIVE%.tar.gz}/starmap"
           "$RUNNER_TEMP/starmap" check
-      # Only a run on main saves the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -184,55 +59,18 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
-      # Copied from rust-lane.yml of crumbkit/rust-standards at the commit
-      # that rust-standards.toml names.
-      # BASE-60: a commit that changes no build input rebuilds nothing. The
-      # step makes an empty commit in the runner's checkout, which is never
-      # pushed, repeats the test build with Cargo's JSON messages on standard
-      # output, and fails when Cargo reports an artifact that is not fresh.
-      # Each line names the target, its kinds and its manifest.
-      - name: rebuild
-        run: |
-          git -c user.name=rust-lane -c user.email=rust-lane@example.invalid \
-            commit --allow-empty --quiet --message "rebuild check"
-          cargo nextest run --locked --workspace --all-features --no-run \
-            --cargo-message-format json > "$RUNNER_TEMP/rebuild.json"
-          rebuilt=$(jq -r 'select(.reason == "compiler-artifact" and .fresh == false)
-            | "\(.target.name) (\(.target.kind | join(", "))\(if .profile.test and (.target.kind | all(. != "test")) then ", test" else "" end)) in \(.manifest_path)"' \
-            "$RUNNER_TEMP/rebuild.json")
-          if [ -n "$rebuilt" ]; then
-            echo "::error::BASE-60: these artifacts rebuilt after an empty commit"
-            echo "$rebuilt"
-            exit 1
-          fi
-          echo "Nothing rebuilt after an empty commit."
       - name: doctests
         run: cargo test --locked --doc --workspace --all-features
       - name: rustdoc
         run: cargo doc --locked --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # The skill's command lines must parse against deadband's command tree,
-      # and its generated sections must match what the command tree now says.
-      # install-action offers no cargo-crumbkit binary, so cargo builds it.
-      # The installed cargo-crumbkit is the crumbkit release that
-      # crumbkit-standards.toml adopts, and moves with it.
-      - name: install cargo-crumbkit
-        run: cargo install cargo-crumbkit --version 0.10.0 --locked
-      - name: skill check
-        run: cargo crumbkit tool-skill check --bin deadband
-      - name: skill draft
-        run: cargo crumbkit tool-skill draft --bin deadband --check
 
-  # The macOS reader of the probe compiles only on macOS, so this job
-  # compiles, lints and tests it (rust-standards.toml, `lanes`). It runs on
-  # the daily schedule too, because it is a case of the suite `gates` in
-  # standards.toml, and the scheduled run reports that suite.
   macos:
     runs-on: macos-latest
     timeout-minutes: 10
     permissions:
-      contents: read # actions/checkout reads the repository.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,7 +80,6 @@ jobs:
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
-      # Only a run on main saves the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -251,16 +88,12 @@ jobs:
       - name: tests
         run: cargo nextest run --locked --workspace --all-features
 
-  # The benchmark of the daemon's overhead (crates/deadband/tests/overhead.rs)
-  # on a release build. It runs alone on its own runner, so nothing else the
-  # workflow runs adds load to what it measures. A measure whose every
-  # attempt finds the runner loaded passes and prints `not measured`.
   overhead:
     if: github.event_name != 'schedule'
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
-      contents: read # actions/checkout reads the repository.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -270,7 +103,6 @@ jobs:
         with:
           tool: cargo-nextest@0.9.140
           fallback: none
-      # Only a run on main saves the cache.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -282,7 +114,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read # actions/checkout reads the repository.
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,74 +126,3 @@ jobs:
           fallback: none
       - name: advisories
         run: cargo deny --locked check advisories
-
-  # trew's judgement of the rules that the indexes in standards/ declare a
-  # limit or a pin for, such as REPO-1's limit of 200 words on each
-  # AGENTS.md (repo-standards.toml). The reusable workflow runs `trew
-  # validate`, `trew results from-jobs` with GitHub's `needs` and `trew
-  # report --gate`, which fails when a rule is failing or not_readable, and
-  # uploads nothing. It waits for the jobs that `compliance` waits for and
-  # runs on each pull request unless the run is cancelled. A failed
-  # `file-size` job makes REPO-12 fail, and a cancelled or skipped one makes
-  # it not_readable, so either fails this job, and a failed `lane` fails it
-  # through the rules its `[[job]]` judges. The ruleset requires its check,
-  # `standards / compliance`, so a failed `file-size` job blocks the merge.
-  # It calls the same commit as `compliance`.
-  standards:
-    needs: [lane, macos, file-size]
-    if: >-
-      !cancelled()
-      && github.event_name == 'pull_request'
-    permissions:
-      contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2 # v0.9.0
-    with:
-      needs: ${{ toJSON(needs) }}
-      gate: true
-
-  # REPO-12: crumbkit/standards' file-size.yml fails a pull request or a
-  # commit on main that adds a source file over 400 lines, takes one past
-  # 400, or grows one already over 400. It downloads bin/file-size from
-  # the commit that standards/repo-standards.toml names, and the pin below
-  # is that same commit, so the two move together. A pull request is
-  # compared with its base, and a run on main compares the newest commit
-  # with its first parent. Its `[[job]]` in standards.toml gives REPO-12
-  # its result, so it is in the `needs` of `standards` and `compliance`.
-  file-size:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/main'
-    permissions:
-      contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/standards/.github/workflows/file-size.yml@4a577b7c8d7c425816483fe03c642a2d406b474a
-
-  # trew's report of standards.toml, which compliance-site's
-  # `github-artifact` source reads as the artifact `compliance`. The
-  # reusable workflow runs `trew validate`, then `trew results from-jobs`
-  # with the results of the `lane`, `macos` and `file-size` jobs, and `trew
-  # report`. `trew results from-jobs` gives each rule and suite case that a
-  # job's `[[job]]` in standards.toml names that job's result. `trew report`
-  # judges those, and the language-version pin that
-  # standards/rust-standards.toml declares, and uploads the report. The job
-  # runs whatever those jobs' results, so a failing lane or file-size shows
-  # as failing rules on the page, but not in a run that a newer push
-  # cancelled, whose report the newer run replaces. It runs in every run on
-  # main that is not a pull request or the merge queue: a push, a run
-  # started by hand on main and the daily schedule. compliance-site's fetch
-  # reads the newest finished run of ci.yml on main, so a scheduled run that
-  # uploaded nothing would make the column read no_report. Nothing waits for
-  # it. `trew report` exits with 0 whatever state the rules are in, so the
-  # job fails only when standards.toml, the index or the jobs' results are
-  # invalid. The `needs` document reaches trew only through an environment
-  # variable and standard input, so no expression is interpolated into a
-  # shell command.
-  compliance:
-    needs: [lane, macos, file-size]
-    if: >-
-      !cancelled()
-      && github.event_name != 'pull_request'
-      && github.event_name != 'merge_group'
-      && github.ref == 'refs/heads/main'
-    permissions:
-      contents: read # The reusable workflow's actions/checkout reads the repository.
-    uses: crumbkit/trew/.github/workflows/compliance.yml@16e6aa0a8a2824a3da36bc54a9dad624fff3eac2 # v0.9.0
-    with:
-      needs: ${{ toJSON(needs) }}

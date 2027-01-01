@@ -352,7 +352,7 @@ fn a_service_command_takes_its_lock_under_home_whatever_xdg_state_home_says() {
     let state = home.join(".local/state/deadband");
     std::fs::create_dir_all(&state).expect("the state directory is made");
     let _held =
-        crumbkit_durable::PathLock::acquire(&state.join("service.lock"), crumbkit_clock::now())
+        crumbkit_durable::PathLock::acquire(&state.join("service.lock"), std::time::Instant::now())
             .expect("the lock is free");
 
     let (code, _, err) = test.run(&["service", "install"]);

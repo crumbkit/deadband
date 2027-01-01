@@ -2,11 +2,10 @@
 
 use crumbkit::Tool;
 use crumbkit::commands::COMMANDS_LIST;
-use crumbkit::completion::{COMPLETION_CHECK, COMPLETION_INSTALL, COMPLETION_PRINT};
+use crumbkit::completion::COMPLETION_PRINT;
 use crumbkit::help::{Effects, Example, FileFormat, Goal, Group, Help, Leaf};
 use crumbkit::schemas::{SCHEMAS_LIST, SCHEMAS_SHOW};
 use crumbkit::tool::{Exit, Failures};
-use crumbkit_usage::{SELF_FIGURES_LIST, SELF_RUNS_EXPORT, SELF_RUNS_LIST};
 
 use super::SkillsCommand;
 use super::commands::{JOB_NOT_FOUND, JOB_NOT_STARTED, JOB_STUCK, JOB_UNREADABLE};
@@ -56,7 +55,6 @@ pub const TOOL: Tool = Tool::new()
                     Goal::new("Admit jobs", &["daemon"]),
                     Goal::new("Start the daemon at login", &["service"]),
                     Goal::new("Explore the commands", &["commands", "schemas"]),
-                    Goal::new("Review how deadband is used", &["self"]),
                     Goal::new("Install deadband's skill", &["skills"]),
                     Goal::new("Set up shell completion", &["completion"]),
                 ],
@@ -140,62 +138,9 @@ pub const TOOL: Tool = Tool::new()
                     )])
                     .document(SCHEMAS_SHOW)
                     .effects(Effects::read_only()),
-                crumbkit_usage::self_usage_leaf!(
-                    &["self", "usage"],
-                    "deadband",
-                    "DEADBAND_USAGE_LOG"
-                )
-                .examples(&[
-                    Example::new(&[], "Report the findings of the last 7 days"),
-                    Example::new(&["--since", "1d"], "Report the findings of the last day"),
-                ]),
-                Leaf::new(&["self", "figures", "list"])
-                    .examples(&[
-                        Example::new(&[], "Print the figures of each command over the last 7 days"),
-                        Example::new(
-                            &["--log", "usage.jsonl"],
-                            "Print the figures of the commands in a copy of the usage log",
-                        ),
-                    ])
-                    .effects(Effects::read_only())
-                    .document(SELF_FIGURES_LIST),
-                Leaf::new(&["self", "runs", "list"])
-                    .examples(&[
-                        Example::new(&[], "Print each run of the last 7 days, grouped by session"),
-                        Example::new(&["--since", "1d", "--all"], "Print every run of the last day"),
-                    ])
-                    .effects(Effects::read_only())
-                    .document(SELF_RUNS_LIST),
-                Leaf::new(&["self", "runs", "export"])
-                    .examples(&[
-                        Example::new(&["--json"], "Print every line of the usage log as JSON"),
-                        Example::new(
-                            &["--json", "--after", "00f067aa0ba902b7"],
-                            "Print the records after the last run that an earlier export printed",
-                        ),
-                    ])
-                    .effects(Effects::read_only())
-                    .stream(SELF_RUNS_EXPORT),
                 SkillsCommand::install_leaf(&["skills", "install"]),
                 SkillsCommand::check_leaf(&["skills", "check"]),
                 SkillsCommand::print_leaf(&["skills", "print"]),
-                Leaf::new(&["completion", "install"])
-                    .examples(&[
-                        Example::new(&["--shell", "fish"], "Install deadband's completion for fish"),
-                        Example::new(
-                            &["--shell", "zsh", "--force"],
-                            "Install it for zsh, replacing a file or a link that install did not write",
-                        ),
-                    ])
-                    .effects(Effects::additive().idempotent())
-                    .document(COMPLETION_INSTALL),
-                Leaf::new(&["completion", "check"])
-                    .examples(&[Example::new(
-                        &["--shell", "zsh"],
-                        "Report zsh's completion file when it is missing or differs",
-                    )])
-                    .effects(Effects::read_only())
-                    .document(COMPLETION_CHECK),
                 Leaf::new(&["completion", "print"])
                     .examples(&[Example::new(
                         &["--shell", "fish"],

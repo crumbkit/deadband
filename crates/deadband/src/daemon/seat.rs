@@ -52,7 +52,9 @@ pub(super) fn connection(shared: &Shared, stream: UnixStream) {
             // The write has its timeout and happens after the lock is
             // released, so a client that does not read holds up no job. The
             // fit also runs after the lock is released.
-            if let Ok(timeline) = lock(shared).map(|state| state.timeline(crumbkit_clock::now())) {
+            if let Ok(timeline) =
+                lock(shared).map(|state| state.timeline(std::time::Instant::now()))
+            {
                 let _ = write_line(&mut &stream, &Reply::Timeline(timeline.fit()));
             }
         }
@@ -107,7 +109,7 @@ pub(super) fn ask(
     let Ok(arrival) = arrive(shared, &mut job, None) else {
         return;
     };
-    let queued = crumbkit_clock::now();
+    let queued = std::time::Instant::now();
     let (id, replies) = {
         let Ok(mut state) = lock(shared) else {
             return;
@@ -158,7 +160,7 @@ pub(super) fn seat(
     let Ok(arrival) = arrive(shared, &mut job, Some(ran)) else {
         return;
     };
-    let now = crumbkit_clock::now();
+    let now = std::time::Instant::now();
     let at = now.checked_sub(ran.duration()).unwrap_or(now);
     let Ok(mut state) = lock(shared) else {
         return;

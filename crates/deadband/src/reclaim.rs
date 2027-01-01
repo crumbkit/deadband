@@ -309,7 +309,7 @@ fn ended_at<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Age, D::Error>
         .parse::<jiff::Timestamp>()
         .and_then(SystemTime::try_from)
         .map_err(serde::de::Error::custom)?;
-    Ok(Age::since(at, crumbkit_clock::wall()))
+    Ok(Age::since(at, std::time::SystemTime::now()))
 }
 
 /// A number of bytes, which prints in whole MiB below 1 GiB and in whole

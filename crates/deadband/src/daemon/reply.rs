@@ -35,7 +35,7 @@ impl State {
         let limits = self.limits();
         let mut replies = Replies::default();
         loop {
-            let now = crumbkit_clock::now();
+            let now = std::time::Instant::now();
             let reading = self.fresh_reading(now).copied();
             let started = self.queue.admit(reading.as_ref(), &limits, now);
             if started.is_empty() {

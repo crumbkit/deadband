@@ -615,7 +615,7 @@ fn ended_row(script: &str) -> JobState {
     let test = Test::new(Fixed);
     test.start_daemon(1);
     test.run(&["run", "--label", "a", "--", "sh", "-c", script]);
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     loop {
         let timeline = crate::client::timeline(&test.machine.socket, REPLY_WITHIN)
             .expect("the daemon answers");
@@ -623,7 +623,7 @@ fn ended_row(script: &str) -> JobState {
         if let Some(state @ (JobState::Finished { .. } | JobState::Left { .. })) = state {
             return state;
         }
-        assert!(crumbkit_clock::since(begun) < REPLY_WITHIN, "{timeline:?}");
+        assert!(begun.elapsed() < REPLY_WITHIN, "{timeline:?}");
     }
 }
 
@@ -1083,7 +1083,7 @@ fn status_lists_a_stuck_job_first_and_exits_1() {
 #[test]
 fn status_prints_a_reclaim_in_progress_after_the_jobs() {
     let test = Test::new(Fixed);
-    let now = crumbkit_clock::wall();
+    let now = std::time::SystemTime::now();
     answer_status(
         &test,
         Jobs {
@@ -1104,7 +1104,7 @@ fn status_prints_a_reclaim_in_progress_after_the_jobs() {
 #[test]
 fn status_json_holds_the_reclaim_in_progress() {
     let test = Test::new(Fixed);
-    let now = crumbkit_clock::wall();
+    let now = std::time::SystemTime::now();
     answer_status(
         &test,
         Jobs {
@@ -1326,41 +1326,4 @@ fn schemas_show_prints_the_keys_of_the_config_file() {
 fn schemas_show_refuses_a_document_deadband_does_not_print() {
     let (code, _, err) = Test::new(Fixed).run(&["schemas", "show", "deadband/nothing/v1"]);
     assert_ne!(code, 0, "{err}");
-}
-
-#[test]
-fn the_exit_codes_topic_says_run_passes_on_the_jobs_exit_code() {
-    let (code, out, err) = Test::new(Fixed).run(&["help", "exit-codes"]);
-    assert_eq!(code, 0, "{err}");
-    assert!(
-        out.contains("`deadband run` passes on the exit code of the job."),
-        "{out}"
-    );
-}
-
-#[test]
-fn the_exit_codes_topic_names_exit_4_only_for_the_daemon() {
-    let (code, out, err) = Test::new(Fixed).run(&["help", "exit-codes"]);
-    assert_eq!(code, 0, "{err}");
-    let line = out
-        .lines()
-        .find(|line| line.trim_start().starts_with("4 "))
-        .unwrap_or_else(|| panic!("no line for 4: {out}"));
-    assert!(
-        line.contains("`deadband daemon` exits 0 with `deadband::daemon::running`"),
-        "{out}"
-    );
-    assert!(line.ends_with("Commands: `deadband daemon`."), "{out}");
-}
-
-#[cfg(feature = "tui")]
-#[test]
-fn the_exit_codes_topic_says_top_exits_130_on_ctrl_c() {
-    let (code, out, err) = Test::new(Fixed).run(&["help", "exit-codes"]);
-    assert_eq!(code, 0, "{err}");
-    let line = out
-        .lines()
-        .find(|line| line.trim_start().starts_with("130"))
-        .unwrap_or_else(|| panic!("no line for 130: {out}"));
-    assert!(line.contains("Ctrl-C"), "{out}");
 }

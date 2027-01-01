@@ -72,7 +72,7 @@ fn try_take(directory: Option<&Path>) -> Taken {
         };
     }
     // A deadline that has passed tries the lock once.
-    match PathLock::acquire(&directory.join(LOCK_FILE), crumbkit_clock::now()) {
+    match PathLock::acquire(&directory.join(LOCK_FILE), std::time::Instant::now()) {
         Ok(lock) => Taken::Held(lock),
         Err(LockError::Busy { .. }) => Taken::Busy,
         Err(error) => Taken::Unlocked {

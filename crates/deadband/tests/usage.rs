@@ -207,7 +207,7 @@ fn every_flag_that_takes_a_value_keeps_a_planted_flag_equals_value_out_of_the_lo
     assert!(
         pairs
             .iter()
-            .any(|(words, flag)| words == &["self", "figures", "list"] && flag == "--fields"),
+            .any(|(words, flag)| words == &["commands", "list"] && flag == "--fields"),
         "{pairs:?}"
     );
     let before = state.lines().len();
@@ -243,19 +243,10 @@ fn values_planted_in_the_arguments_the_environment_and_after_run_dashes_never_re
         &["schemas", "show", "--json", "--no-input", "--", PLANTED],
     );
     assert!(!refused.status.success(), "{refused:?}");
-    let since = planted(
-        &state,
-        &["self", "usage", "--json", "--no-input", "--since=PLANTED"],
-    );
-    assert!(!since.status.success(), "{since:?}");
 
     let lines = state.lines();
     let commands: Vec<String> = lines.iter().map(|line| command_of(line)).collect();
-    assert_eq!(
-        commands,
-        ["run", "run", "schemas show", "self usage"],
-        "{lines:?}"
-    );
+    assert_eq!(commands, ["run", "run", "schemas show"], "{lines:?}");
     for line in &lines {
         assert!(!line.contains(PLANTED), "{line}");
         assert!(!line.contains("echo"), "{line}");
@@ -364,38 +355,6 @@ fn planted_positional_words_run_words_and_unknown_names_never_reach_the_log() {
 }
 
 #[test]
-fn each_self_command_exits_with_0_as_json_without_input() {
-    let state = State::new("self");
-    let _ = state.run(&["commands", "list", "--json", "--no-input"]);
-    for command in [
-        &["self", "usage"][..],
-        &["self", "figures", "list"],
-        &["self", "runs", "list"],
-        &["self", "runs", "export"],
-    ] {
-        let args: Vec<&str> = command
-            .iter()
-            .copied()
-            .chain(["--json", "--no-input"])
-            .collect();
-        let output = state.run(&args);
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        assert!(!output.stdout.is_empty(), "{args:?}: {output:?}");
-    }
-}
-
-#[test]
-fn self_usage_help_names_the_log_file_and_deadbands_own_variable() {
-    let state = State::new("help");
-    let output = state.run(&["self", "usage", "--help"]);
-    assert!(output.status.success(), "{output:?}");
-    let help = String::from_utf8_lossy(&output.stdout);
-    assert!(help.contains("usage.jsonl"), "{help}");
-    assert!(help.contains("DEADBAND_USAGE_LOG"), "{help}");
-    assert!(!help.contains("crumbkit"), "{help}");
-}
-
-#[test]
 fn the_off_switch_creates_no_directory() {
     let state = State::new("off");
     let output = state
@@ -441,75 +400,4 @@ fn a_log_past_10_mb_keeps_its_newest_5_mb_after_the_next_run() {
     assert!(size <= 5_000_000 + 1024, "{size}");
     let lines = state.lines();
     assert_eq!(command_of(lines.last().expect("a line")), "commands list");
-}
-
-/// The three `self` reports that print a list, each with the noun of its
-/// count line. crumbkit's one-screen check skips their examples, which
-/// read the last 7 days by the real clock, so these tests check their
-/// count line against a fresh log.
-const REPORTS: [(&[&str], &str); 3] = [
-    (&["self", "usage"], "findings"),
-    (&["self", "figures", "list"], "commands"),
-    (&["self", "runs", "list"], "runs"),
-];
-
-/// Returns a state directory whose usage log holds runs of three commands,
-/// two of which fail with a usage error, so each report has at least two
-/// rows.
-fn with_runs(name: &str) -> State {
-    let state = State::new(name);
-    for args in [
-        &["commands", "list", "--json"][..],
-        &["schemas", "list", "--json"],
-        &["no-such-command"],
-        &["status", "--no-such-flag"],
-    ] {
-        let _ = state.run(args);
-    }
-    state
-}
-
-/// Runs the report `words` with `extra` and returns its standard output and
-/// standard error.
-fn report(state: &State, words: &[&str], extra: &[&str]) -> (String, String) {
-    let args: Vec<&str> = words.iter().chain(extra).copied().collect();
-    let output = state.run(&args);
-    assert!(output.status.success(), "{output:?}");
-    (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
-
-#[test]
-fn each_self_report_that_leaves_rows_out_says_how_many_and_names_the_command_for_the_rest() {
-    let state = with_runs("count-line");
-    for (words, noun) in REPORTS {
-        let (_, errors) = report(&state, words, &["--limit", "1"]);
-        let line = errors.lines().next().unwrap_or_default();
-        let command = words.join(" ");
-        let end = format!(" {noun}; `deadband {command} --all` prints every one");
-        assert!(
-            line.starts_with("1 of ") && line.ends_with(&end),
-            "deadband {command} --limit 1 printed {line:?}"
-        );
-    }
-}
-
-#[test]
-fn each_self_report_with_all_prints_more_rows_than_one_and_no_count_line() {
-    let state = with_runs("all");
-    for (words, _) in REPORTS {
-        let (one, _) = report(&state, words, &["--limit", "1"]);
-        let (all, errors) = report(&state, words, &["--all"]);
-        let command = words.join(" ");
-        assert!(
-            all.lines().count() > one.lines().count(),
-            "deadband {command} --all printed {all:?}"
-        );
-        assert!(
-            !errors.contains("prints every one"),
-            "deadband {command} --all printed {errors:?}"
-        );
-    }
 }
