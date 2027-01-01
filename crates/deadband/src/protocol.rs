@@ -109,7 +109,9 @@ pub enum Request {
     Ask(#[serde(deserialize_with = "checked_job")] Job),
     /// Tells the daemon that a job starts immediately without waiting
     /// (`deadband run --now`). It has no reply, and the connection stays
-    /// open while the job runs.
+    /// open while the job runs. Also accepts the older `"seat"` tag so
+    /// older clients are counted without retrying.
+    #[serde(alias = "seat")]
     Now {
         /// The job as its client described it.
         #[serde(deserialize_with = "checked_job")]

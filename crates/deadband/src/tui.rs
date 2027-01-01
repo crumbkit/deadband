@@ -1,5 +1,4 @@
 //! `deadband top`: a read-only terminal timeline of the last ten minutes.
-
 //!
 //! The view polls the daemon, the local probe and the disk of the home
 //! directory once a second, and keeps nothing beyond the last reply, the

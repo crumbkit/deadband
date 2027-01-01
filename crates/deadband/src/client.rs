@@ -11,14 +11,11 @@
 use std::fmt;
 use std::io::{self, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use rustix::process::getuid;
 
-use crate::admit::Threads;
 use crate::daemon::DirectoryFault;
 use crate::protocol::{Jobs, Reply, Request, Timeline, read_line, write_line};
 
@@ -27,10 +24,10 @@ mod peer;
 #[cfg(test)]
 mod tests;
 
-pub use self::ask::ask;
 #[cfg(test)]
 use self::ask::ask_checked;
 pub(crate) use self::ask::start;
+pub use self::ask::{Lease, ask};
 pub(crate) use self::peer::peer_uid;
 
 /// Reads the uid of the user who owns the process on the other end of a
@@ -41,57 +38,6 @@ pub(crate) type PeerUid = fn(&UnixStream) -> io::Result<u32>;
 /// How long a client waits for the daemon to take its request and send the
 /// first answer before it counts the daemon as not answering.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(2);
-
-/// A granted job's open Unix socket connection to the daemon.
-///
-/// The daemon counts the job as running until [`Lease::end`] or
-/// [`Lease::end_status`] sends `Done`, or this value is dropped and closes
-/// the connection.
-#[derive(Debug)]
-pub struct Lease {
-    /// The open connection to the daemon.
-    stream: UnixStream,
-    /// The threads the daemon gave the job.
-    threads: Threads,
-}
-
-impl Lease {
-    /// Returns a lease holding `stream` with `threads` threads.
-    pub(super) const fn new(stream: UnixStream, threads: Threads) -> Self {
-        Self { stream, threads }
-    }
-
-    /// Returns the threads the daemon gave the job.
-    #[must_use]
-    pub const fn threads(&self) -> Threads {
-        self.threads
-    }
-
-    /// Tells the daemon that the job ended with `exit_code` and closes the
-    /// connection. A daemon that cannot be told sees the connection close,
-    /// which frees the job's place as well.
-    pub fn end(mut self, exit_code: Option<i32>) {
-        let _ = write_line(
-            &mut self.stream,
-            &Request::Done {
-                exit_code,
-                signal: None,
-            },
-        );
-    }
-
-    /// Tells the daemon how the job ended, the exit code or the signal, and
-    /// closes the connection, as [`Lease::end`] does.
-    pub fn end_status(mut self, status: ExitStatus) {
-        let _ = write_line(
-            &mut self.stream,
-            &Request::Done {
-                exit_code: status.code(),
-                signal: status.signal(),
-            },
-        );
-    }
-}
 
 /// The daemon's answer to a request to start a job.
 #[derive(Debug)]

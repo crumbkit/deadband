@@ -31,7 +31,7 @@ impl State {
         let mut replies = Replies::default();
         loop {
             let now = std::time::Instant::now();
-            let reading = self.reading;
+            let reading = self.fresh_reading(now).copied();
             let started = self.queue.admit(reading.as_ref(), &limits, now);
             if started.is_empty() {
                 return replies;

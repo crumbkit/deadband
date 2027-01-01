@@ -14,6 +14,14 @@ brew install crumbkit/tap/deadband
 brew services start deadband
 ```
 
+If you previously ran `deadband service install`, unload and remove its
+launchd plist before starting the Homebrew service:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.crumbkit.deadband
+rm ~/Library/LaunchAgents/io.github.crumbkit.deadband.plist
+```
+
 [docs/running.md](docs/running.md) says how to install and run it (including
 a launchd plist for non-Homebrew setups), and
 [docs/architecture.md](docs/architecture.md) describes its modules.

@@ -122,6 +122,23 @@ fn a_now_request_is_one_json_line_that_reads_back_as_itself() {
 }
 
 #[test]
+fn an_older_seat_request_is_read_as_now() {
+    let text = "{\"seat\":{\"job\":{\"label\":\"tests\",\"pid\":42,\"command\":\"cargo nextest run\",\"lane\":\"fast\"},\"jobs\":3,\"ran_ms\":1500}}\n";
+    let mut reader = BufReader::new(text.as_bytes());
+    assert_eq!(
+        read_line::<Request>(&mut reader).expect("the line reads"),
+        Some(Request::Now {
+            job: job(),
+            threads: Threads::new(3),
+        })
+    );
+    let bad = "{\"seat\":{\"job\":{\"label\":\"x\\nforged\",\"pid\":42,\"command\":\"make\"},\"jobs\":3,\"ran_ms\":1500}}\n";
+    let error = read_line::<Request>(&mut BufReader::new(bad.as_bytes()))
+        .expect_err("a newline in a seat label is refused");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+}
+
+#[test]
 fn each_reply_is_one_json_line() {
     assert_eq!(
         line(&Reply::Granted {

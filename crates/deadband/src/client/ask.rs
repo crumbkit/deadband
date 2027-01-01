@@ -3,15 +3,76 @@
 //! (`--now`).
 
 use std::io::ErrorKind;
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use super::{
-    ANSWER_WITHIN, Admission, Deadline, Lease, PeerUid, Unasked, connect, exchange, peer_uid,
-    reply, wrong_reply,
+    ANSWER_WITHIN, Admission, Deadline, PeerUid, Unasked, connect, exchange, peer_uid, reply,
+    wrong_reply,
 };
 use crate::admit::{Hold, Threads};
 use crate::protocol::{Job, Reply, Request, write_line};
+
+/// A granted job's open Unix socket connection to the daemon.
+///
+/// The daemon counts the job as running until [`Lease::end`] or
+/// [`Lease::end_status`] sends `Done`, or this value is dropped and shuts
+/// down the connection so an inherited descriptor cannot keep the slot open.
+#[derive(Debug)]
+pub struct Lease {
+    /// The open connection to the daemon.
+    stream: UnixStream,
+    /// The threads the daemon gave the job.
+    threads: Threads,
+}
+
+impl Lease {
+    /// Returns a lease holding `stream` with `threads` threads.
+    pub(super) const fn new(stream: UnixStream, threads: Threads) -> Self {
+        Self { stream, threads }
+    }
+
+    /// Returns the threads the daemon gave the job.
+    #[must_use]
+    pub const fn threads(&self) -> Threads {
+        self.threads
+    }
+
+    /// Tells the daemon that the job ended with `exit_code` and shuts down
+    /// the connection. A daemon that cannot be told sees the connection
+    /// close, which frees the job's place as well.
+    pub fn end(mut self, exit_code: Option<i32>) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code,
+                signal: None,
+            },
+        );
+    }
+
+    /// Tells the daemon how the job ended, the exit code or the signal, and
+    /// shuts down the connection, as [`Lease::end`] does.
+    pub fn end_status(mut self, status: ExitStatus) {
+        let _ = write_line(
+            &mut self.stream,
+            &Request::Done {
+                exit_code: status.code(),
+                signal: status.signal(),
+            },
+        );
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
 
 /// The most bytes of the line that [`start`] sends, whose command text is
 /// cut to fit so it stays inside the socket's buffer (8 KiB on macOS).

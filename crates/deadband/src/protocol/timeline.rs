@@ -13,8 +13,9 @@ use crate::admit::Hold;
 /// The most bytes that a [`Label`] holds.
 pub const LABEL_BYTES: usize = 64;
 
-/// The most bytes that a [`Short`] holds: three words of at most 32 bytes
-/// each and the two spaces between them.
+/// The most bytes that a [`Short`] holds on the wire, keeping compatibility
+/// with peers that send up to three words. `name::short_command` produces
+/// a single word of at most 32 bytes.
 pub const SHORT_BYTES: usize = 98;
 
 /// Returns `text` cut to at most `most` bytes on a character boundary, with

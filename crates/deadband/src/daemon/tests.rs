@@ -19,6 +19,7 @@ use crate::probe::{Disk, Pressure, Probe, Sample, Unreadable};
 use crate::protocol::{Job, Jobs, Label, Reply, Request, Short, read_line, write_line};
 use crate::testing::{TestSocket, socket_path};
 
+mod liveness;
 mod private;
 mod reply;
 mod shown;
@@ -46,13 +47,22 @@ const CORES: usize = 16;
 
 /// A probe whose pressure and free disk the test sets. Its load is 1.
 #[derive(Clone)]
-struct Dial(Arc<AtomicU8>, Arc<AtomicBool>);
+struct Dial(Arc<AtomicU8>, Arc<AtomicBool>, Arc<Mutex<()>>);
 
 impl Dial {
     fn new(pressure: Pressure) -> Self {
-        let dial = Self(Arc::new(AtomicU8::new(0)), Arc::new(AtomicBool::new(false)));
+        let dial = Self(
+            Arc::new(AtomicU8::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(())),
+        );
         dial.set(pressure);
         dial
+    }
+
+    /// Blocks every sample until the returned guard is dropped.
+    fn stall(&self) -> std::sync::MutexGuard<'_, ()> {
+        crate::lock::take(&self.2)
     }
 
     /// Makes the disk's free space critically low, or not.
@@ -76,6 +86,7 @@ impl Dial {
 
 impl Probe for Dial {
     fn sample(&self) -> Result<Sample, Unreadable> {
+        drop(crate::lock::take(&self.2));
         let memory_pressure = match self.0.load(Ordering::SeqCst) {
             0 => Pressure::Normal,
             1 => Pressure::Warn,

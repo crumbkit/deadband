@@ -36,10 +36,20 @@ Cargo puts `deadband` in `~/.cargo/bin`.
 
 ## Running the daemon at login on macOS
 
-Homebrew users run `brew services start deadband`. For non-Homebrew
-installations, save the following launchd user agent at
+Homebrew users run `brew services start deadband`.
+
+If you previously installed the login service with `deadband service install`,
+unload and remove its plist before starting the Homebrew service:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.crumbkit.deadband
+rm ~/Library/LaunchAgents/io.github.crumbkit.deadband.plist
+brew services start deadband
+```
+
+For non-Homebrew installations, save the following launchd user agent at
 `~/Library/LaunchAgents/io.github.crumbkit.deadband.plist` (adjusting
-`ProgramArguments` to your binary path) and load it with
+`ProgramArguments` and `<you>` to match your machine) and load it with
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.crumbkit.deadband.plist`:
 
 ```xml
@@ -53,7 +63,7 @@ installations, save the following launchd user agent at
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>60</integer>
-  <key>StandardErrorPath</key><string>/tmp/deadband.log</string>
+  <key>StandardErrorPath</key><string>/Users/<you>/Library/Logs/deadband.log</string>
 </dict></plist>
 ```
 
@@ -188,14 +198,20 @@ not count that job, so prefer `--now` for a single job.
 ## When the daemon cannot be asked
 
 `deadband run` fails open when no daemon listens, when the daemon does not
-take the request and answer it within 2 seconds, or when the daemon closes
-the connection (for example during a daemon restart). The job starts at once
-and `deadband run` prints one line on standard error that says why.
+take the `Ask` request and send its first answer (`Granted` or `Queued`)
+within 2 seconds, or when the daemon closes the connection. Once `Queued`
+arrives, a waiting job waits without a deadline until the daemon grants it
+or closes the connection. When the daemon restarts, open connections close:
+queued jobs fail open and start immediately, and running jobs continue and
+exit with their own exit codes without reseating. In each fail-open case
+`deadband run` prints one line on standard error that says why.
 
-When the probe cannot read the machine, the daemon admits each job as soon
-as a place is free, and its log says why. The daemon stops serving when its
-socket file or lock file is gone or replaced (checked every 60 samples), when
-its sampler panics, or when the operating system refuses a thread.
+When the probe cannot read the machine, or when the sampler stalls for more
+than 5 sample intervals, the daemon treats the probe as failed and admits
+each job as soon as a place is free, and its log says why. The daemon stops
+serving when its socket file or lock file is gone or replaced (checked every
+60 samples and whenever the reading goes stale), when its sampler panics, or
+when the operating system refuses a thread.
 
 ## Embedding deadband in a program
 

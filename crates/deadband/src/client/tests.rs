@@ -393,3 +393,85 @@ fn timeline_from_a_daemon_that_drips_bytes_stops_at_the_deadline() {
         .expect("the deadline ends the wait");
     assert!(matches!(answer, Err(Unasked::Silent { .. })), "{answer:?}");
 }
+
+#[test]
+fn an_ask_whose_daemon_drips_its_first_answer_gives_up_at_the_deadline() {
+    let path = socket_path();
+    let listener = UnixListener::bind(&path).expect("the test socket binds");
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("the client connects");
+        while std::io::Write::write_all(&mut stream, b" ").is_ok() {
+            thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let (sender, finished) = mpsc::channel();
+    let asked = path.to_path_buf();
+    thread::spawn(move || {
+        let _ = sender.send(ask(&asked, &job(), SHORT_WAIT, |_, _| {}));
+    });
+    let admission = finished
+        .recv_timeout(ANSWER_WITHIN)
+        .expect("the deadline ends the wait");
+    assert!(
+        matches!(admission, Admission::Open(Unasked::Silent { .. })),
+        "{admission:?}"
+    );
+}
+
+#[test]
+fn an_ask_to_a_daemon_that_never_reads_starts_the_job_at_the_answer_deadline() {
+    let path = socket_path();
+    let listener = UnixListener::bind(&path).expect("the test socket binds");
+    let (held, hold) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let connection = listener.accept();
+        let _ = hold.recv();
+        drop(connection);
+    });
+    let long = Job {
+        command: "x".repeat(4 << 20),
+        ..job()
+    };
+    let (sender, finished) = mpsc::channel();
+    let asked = path.to_path_buf();
+    let write_wait = Duration::from_secs(1);
+    thread::spawn(move || {
+        let _ = sender.send(ask(&asked, &long, write_wait, |_, _| {}));
+    });
+    let admission = finished
+        .recv_timeout(ANSWER_WITHIN)
+        .expect("the client's write deadline ends a write that the daemon never reads");
+    drop(held);
+    let Admission::Open(unasked) = admission else {
+        panic!("a daemon that never reads granted the job");
+    };
+    assert!(matches!(unasked, Unasked::Silent { .. }), "{unasked:?}");
+    assert_eq!(
+        unasked.to_string(),
+        "the daemon did not answer within 1000 ms"
+    );
+}
+
+#[test]
+fn dropping_a_lease_shuts_down_the_socket_even_when_a_clone_of_its_fd_stays_open() {
+    use std::io::Read as _;
+    use std::os::unix::net::UnixStream;
+
+    let (client_stream, mut daemon_stream) = UnixStream::pair().expect("the socket pair opens");
+    daemon_stream
+        .set_read_timeout(Some(ANSWER_WITHIN))
+        .expect("the timeout is set");
+    let inherited = client_stream
+        .try_clone()
+        .expect("the client descriptor clones");
+    let lease = super::Lease::new(client_stream, Threads::new(2));
+    drop(lease);
+    let mut rest = Vec::new();
+    assert_eq!(
+        daemon_stream
+            .read_to_end(&mut rest)
+            .expect("shutdown sends EOF even with an inherited descriptor"),
+        0
+    );
+    drop(inherited);
+}
