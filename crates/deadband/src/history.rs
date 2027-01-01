@@ -57,7 +57,7 @@ pub const MACHINE_EVERY: Duration = Duration::from_secs(60);
 /// gives 0.
 #[must_use]
 pub fn now_ms() -> u64 {
-    let since = crumbkit_clock::wall().duration_since(UNIX_EPOCH);
+    let since = std::time::SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| {
         u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
     })

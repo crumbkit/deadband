@@ -81,7 +81,7 @@ fn line_bytes<T: serde::Serialize>(value: &T) -> usize {
 /// Sends `seat` on `stream`, which the daemon must take within `within`, and
 /// returns the connection.
 fn tell(stream: UnixStream, seat: &Request, within: Duration) -> Result<UnixStream, Unasked> {
-    let at = Some(crumbkit_clock::now() + within);
+    let at = Some(std::time::Instant::now() + within);
     let mut stream = Deadline { stream, at };
     write_line(&mut stream, seat).map_err(|error| match error.kind() {
         ErrorKind::WouldBlock | ErrorKind::TimedOut => Unasked::Silent { waited: within },

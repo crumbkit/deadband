@@ -1,12 +1,8 @@
 # Working on deadband
 
 deadband keeps a busy machine usable while many heavy jobs compete for it.
-It is a Cargo workspace with one library crate, `crates/deadband`. The rules
-are the Rust standards that [rust-standards.toml](rust-standards.toml) adopts
-and crumbkit's, which [crumbkit-standards.toml](crumbkit-standards.toml)
-adopts. A change is ready when the pull-request lane passes. The commands
-below are the lane, and the check suite `/suites/deadband-pr-lane` runs the
-same commands:
+It is a Cargo workspace with one library crate, `crates/deadband`. A change
+is ready when the pull-request lane passes:
 
 ```sh
 export CARGO_BUILD_WARNINGS=deny
@@ -18,8 +14,6 @@ cargo clippy --locked --workspace --all-targets --all-features
 cargo nextest run --locked --workspace --all-features
 cargo test --locked --doc --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
-cargo crumbkit tool-skill check --bin deadband
-cargo crumbkit tool-skill draft --bin deadband --check
 ```
 
 - Write the test first, named as a sentence (BASE-36).

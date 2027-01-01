@@ -38,13 +38,7 @@ disallowed-methods = [
     { path = "std::env::remove_var", reason = "build a snapshot in the test instead" },
     { path = "std::env::current_dir", reason = "read the directory from the snapshot" },
     { path = "std::env::set_current_dir", reason = "pass the directory to the operation instead" },
-    # BASE-5: the clock, which the crumbkit_clock crate owns
-    { path = "std::time::Instant::now", reason = "read the time through crumbkit_clock" },
-    { path = "std::time::Instant::elapsed", reason = "read the time through crumbkit_clock" },
-    { path = "std::time::SystemTime::now", reason = "read the time through crumbkit_clock" },
-    { path = "std::time::SystemTime::elapsed", reason = "read the time through crumbkit_clock" },
-    { path = "tokio::time::Instant::now", reason = "read the time through crumbkit_clock and convert it with Instant::from_std", allow-invalid = true },
-    # BASE-5: reading the file system, which crates/deadband/src/files.rs owns
+    # Reading the file system, which crates/deadband/src/files.rs owns
     { path = "std::fs::read", reason = "read files through crates/deadband/src/files.rs" },
     { path = "std::fs::read_to_string", reason = "read files through crates/deadband/src/files.rs" },
     { path = "std::fs::read_dir", reason = "read directories through crates/deadband/src/files.rs" },

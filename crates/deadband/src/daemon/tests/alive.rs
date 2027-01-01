@@ -458,9 +458,9 @@ impl Write for Lines {
 /// Waits for the first line of `lines` that contains `text`, and returns
 /// whether the queue lock was held when it was written.
 fn line_with(lines: &Receiver<(String, bool)>, text: &str) -> bool {
-    let until = crumbkit_clock::now() + REPLY_WITHIN;
+    let until = std::time::Instant::now() + REPLY_WITHIN;
     loop {
-        let left = crumbkit_clock::left(until);
+        let left = until.saturating_duration_since(std::time::Instant::now());
         let (line, held) = lines
             .recv_timeout(left)
             .unwrap_or_else(|_| panic!("the log says {text:?}"));
@@ -551,7 +551,7 @@ fn the_line_that_the_history_thread_stopped_is_written_with_the_queue_lock_relea
         state.settings.sample_every = SAMPLE_EVERY;
         state.settings.machine_every = Duration::ZERO;
         state.recorder = Some(recorder);
-        state.write_machine(crumbkit_clock::now());
+        state.write_machine(std::time::Instant::now());
     }
     let path = socket_path();
     let listener = UnixListener::bind(&*path).expect("the test socket binds");
@@ -610,8 +610,10 @@ fn a_standard_error_file_at_the_limit_is_left_alone() {
     let _ends = serving_logged(&path, Dial::new(Pressure::Normal), None, log, Some(file));
     let _ = jobs(&path);
     // Two alive checks pass in this time, at 60 samples of 10 ms each.
-    let quiet = crumbkit_clock::now() + Duration::from_millis(1500);
-    while let Ok((line, _)) = lines.recv_timeout(crumbkit_clock::left(quiet)) {
+    let quiet = std::time::Instant::now() + Duration::from_millis(1500);
+    while let Ok((line, _)) =
+        lines.recv_timeout(quiet.saturating_duration_since(std::time::Instant::now()))
+    {
         assert!(!line.contains("emptied"), "{line}");
     }
     assert_eq!(other.metadata().expect("the file reads").len(), LOG_LIMIT);

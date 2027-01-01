@@ -263,7 +263,7 @@ fn bind_private(path: &Path) -> Result<Bound, Unbound> {
         error,
     };
     // A deadline that has passed tries the lock once.
-    let lock = match PathLock::acquire(&lock_path(path), crumbkit_clock::now()) {
+    let lock = match PathLock::acquire(&lock_path(path), std::time::Instant::now()) {
         Ok(lock) => lock,
         Err(LockError::Busy { .. }) => {
             return Err(Unbound::Running {

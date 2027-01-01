@@ -122,7 +122,7 @@ fn a_size_counts_in_powers_of_1024() {
 fn memory_pressure_asks_for_memory_only_once_it_has_lasted_reclaim_after() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, true, false, start), None);
     assert_eq!(watch.observe(&config, true, false, start + AFTER / 2), None);
     assert_eq!(
@@ -135,7 +135,7 @@ fn memory_pressure_asks_for_memory_only_once_it_has_lasted_reclaim_after() {
 fn pressure_that_falls_back_to_normal_starts_the_wait_again() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, true, false, start), None);
     assert_eq!(
         watch.observe(&config, false, false, start + AFTER / 2),
@@ -152,7 +152,7 @@ fn pressure_that_falls_back_to_normal_starts_the_wait_again() {
 fn critically_low_disk_asks_for_disk_at_once_and_before_memory() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, true, false, start), None);
     assert_eq!(
         watch.observe(&config, true, true, start + AFTER),
@@ -164,7 +164,7 @@ fn critically_low_disk_asks_for_disk_at_once_and_before_memory() {
 fn no_reclaim_starts_while_one_runs_or_within_reclaim_after_of_its_end() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, start),
         Some(Resource::Disk)
@@ -183,7 +183,7 @@ fn no_reclaim_starts_while_one_runs_or_within_reclaim_after_of_its_end() {
 fn a_skipped_reclaim_rests_exactly_reclaim_after_even_after_a_fruitless_one() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, start),
         Some(Resource::Disk)
@@ -209,7 +209,7 @@ fn a_skipped_reclaim_rests_exactly_reclaim_after_even_after_a_fruitless_one() {
 fn a_reclaim_skipped_for_a_held_lock_rests_reclaim_after_and_is_not_counted_as_fruitless() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, start),
         Some(Resource::Disk)
@@ -231,7 +231,7 @@ fn a_reclaim_skipped_for_a_held_lock_rests_reclaim_after_and_is_not_counted_as_f
 fn with_no_reclaimer_configured_nothing_is_asked() {
     let config = Config::default();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, true, true, start), None);
     assert_eq!(watch.observe(&config, true, true, start + AFTER * 2), None);
 }
@@ -419,7 +419,7 @@ fn a_config_refuses_a_reclaim_after_under_10_seconds_and_a_zero_timeout() {
 fn a_disk_need_the_reclaimer_cannot_meet_never_starves_memory_reclaim() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, true, true, start),
         Some(Resource::Disk)
@@ -435,7 +435,7 @@ fn a_disk_need_the_reclaimer_cannot_meet_never_starves_memory_reclaim() {
 fn a_reclaim_that_frees_nothing_doubles_the_wait_for_that_resource_up_to_30_minutes() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let mut now = crumbkit_clock::now();
+    let mut now = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, now),
         Some(Resource::Disk)
@@ -467,7 +467,7 @@ fn a_reclaim_that_frees_nothing_doubles_the_wait_for_that_resource_up_to_30_minu
 fn the_back_off_ends_when_the_resource_recovers() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let now = crumbkit_clock::now();
+    let now = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, now),
         Some(Resource::Disk)
@@ -485,7 +485,7 @@ fn the_back_off_ends_when_the_resource_recovers() {
 fn after_a_memory_reclaim_the_next_needs_a_fresh_reclaim_after_of_shortage() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, true, false, start), None);
     let first = start + AFTER;
     assert_eq!(
@@ -642,14 +642,10 @@ fn a_reclaimer_past_its_ceiling_is_left_running_and_its_reclaim_ends_as_failed()
         timeout: SHORT,
         ..Config::default()
     };
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     let (freed, records, written) = run_with(&config, false);
     let left = Left::new(&[&pid]);
-    assert!(
-        crumbkit_clock::since(begun) >= SHORT * 10,
-        "{:?}",
-        crumbkit_clock::since(begun)
-    );
+    assert!(begun.elapsed() >= SHORT * 10, "{:?}", begun.elapsed());
     assert!(left.alive(0), "deadband never ends a reclaimer");
     assert_eq!(freed, 0);
     assert_eq!(scripts.calls(), "", "no other reclaimer is asked");
@@ -677,9 +673,9 @@ fn a_reclaimer_that_exits_after_its_timeout_but_before_its_ceiling_is_waited_for
         timeout: Duration::from_millis(100),
         ..Config::default()
     };
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     let (_, records, written) = run_with(&config, false);
-    assert!(crumbkit_clock::since(begun) >= Duration::from_millis(300));
+    assert!(begun.elapsed() >= Duration::from_millis(300));
     assert_eq!(
         records[0].failed.as_deref(),
         Some("ran past its timeout of 100ms")
@@ -710,10 +706,10 @@ fn a_reclaimer_that_exits_after_the_daemon_left_it_changes_nothing_but_one_log_l
         "the reclaimer late (process {}) exited with code 0 after the daemon stopped waiting for it, so its output is discarded",
         pid.as_raw_nonzero()
     );
-    let begun = crumbkit_clock::now();
+    let begun = std::time::Instant::now();
     while !text(&written).contains(&exited) {
         assert!(
-            crumbkit_clock::since(begun) < Duration::from_secs(10),
+            begun.elapsed() < Duration::from_secs(10),
             "{}",
             text(&written)
         );
@@ -987,8 +983,8 @@ fn the_last_reclaim_holds_the_time_it_ended_in_json_and_reads_it_back() {
 fn a_running_reclaim_names_its_need_and_when_it_started_until_it_ends() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
-    let wall = crumbkit_clock::wall();
+    let start = std::time::Instant::now();
+    let wall = std::time::SystemTime::now();
     assert_eq!(watch.reclaiming(&config, wall), None);
     watch.observe(&config, true, false, start);
     assert_eq!(
@@ -1016,7 +1012,7 @@ fn a_reclaim_time_that_is_not_rfc_3339_is_refused() {
 fn the_next_reclaim_starts_when_memory_has_been_short_for_the_wait() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.next_in(&config, start), None);
     assert_eq!(watch.observe(&config, true, false, start), None);
     assert_eq!(
@@ -1033,7 +1029,7 @@ fn the_next_reclaim_starts_when_memory_has_been_short_for_the_wait() {
 fn no_reclaim_is_due_while_memory_is_not_short_or_a_reclaim_runs() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(watch.observe(&config, false, false, start), None);
     assert_eq!(watch.next_in(&config, start), None);
     assert_eq!(watch.observe(&config, true, false, start), None);
@@ -1048,7 +1044,7 @@ fn no_reclaim_is_due_while_memory_is_not_short_or_a_reclaim_runs() {
 fn the_next_reclaim_waits_out_the_rest_after_reclaims_that_freed_nothing() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     watch.observe(&config, true, false, start);
     watch.observe(&config, true, false, start + AFTER);
     watch.ended(0, start + AFTER);
@@ -1066,7 +1062,7 @@ fn the_next_reclaim_waits_out_the_rest_after_reclaims_that_freed_nothing() {
 fn the_nearer_of_the_memory_and_disk_starts_is_the_next_reclaim() {
     let config = one_reclaimer();
     let mut watch = Watch::default();
-    let start = crumbkit_clock::now();
+    let start = std::time::Instant::now();
     assert_eq!(
         watch.observe(&config, false, true, start),
         Some(Resource::Disk)

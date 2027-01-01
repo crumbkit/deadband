@@ -141,7 +141,7 @@ impl Watch {
         } else {
             return None;
         };
-        self.running = Some((resource, crumbkit_clock::wall()));
+        self.running = Some((resource, std::time::SystemTime::now()));
         Some(resource)
     }
 
